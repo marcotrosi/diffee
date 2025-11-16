@@ -9,7 +9,7 @@ import ( // <<<
 ) // >>>
 
 // global variables, constants and types <<<
-const Version string = "0.3.0"
+const Version string = "0.4.0"
 
 const (
 	OK int = iota
@@ -42,12 +42,18 @@ var (
 	Arg_NoOrphans    bool
 	Arg_LeftOrphans  bool
 	Arg_RightOrphans bool
+	Arg_LeftYounger  bool
+	Arg_RightYounger bool
+	Arg_LeftBigger   bool
+	Arg_RightBigger  bool
 	Arg_Files        bool
 	Arg_Folders      bool
 	Arg_NoEmpty      bool
 	Arg_Diff         bool
 	Arg_Same         bool
 	Arg_Bash         bool
+	Arg_Zsh          bool
+	Arg_Fish         bool
 	Arg_Exclude      RegExes
 	Arg_Include      RegExes
 	Arg_LeftAlias    string
@@ -93,7 +99,7 @@ func main() {
 				return
 			}
 
-			if Arg_Bash {
+			if Arg_Bash || Arg_Zsh || Arg_Fish {
 				return
 			}
 
@@ -121,6 +127,16 @@ func main() {
 			if Arg_RightOrphans { XOROrphanType += 1 }
 			if XOROrphanType > 1 {
 				printError("--orphans, --no-orphans, --left-orphans and --right-orphans can not be used together, use only one")
+				os.Exit(EXCLUSIVE_OPTS)
+			}
+
+			if Arg_LeftYounger && Arg_RightYounger {
+				printError("--left-younger and --right-younger can not be used together, use only one")
+				os.Exit(EXCLUSIVE_OPTS)
+			}
+
+			if Arg_LeftBigger && Arg_RightBigger {
+				printError("--left-bigger and --right-bigger can not be used together, use only one")
 				os.Exit(EXCLUSIVE_OPTS)
 			}
 
@@ -210,7 +226,9 @@ func main() {
 	// commandline parameter definition <<<
 	// general
 	rootCmd.Flags().BoolVarP(&Arg_Version      , "version"      , "v", false , "print version")
-	rootCmd.Flags().BoolVarP(&Arg_Bash         , "bash"         , "b", false , "generate bash-completion script")
+	rootCmd.Flags().BoolVar(&Arg_Bash          , "bash"         ,      false , "generate bash-completion script in CWD named diffee.bash")
+	rootCmd.Flags().BoolVar(&Arg_Zsh           , "zsh"          ,      false , "generate zsh-completion script in CWD named diffee.zsh")
+	rootCmd.Flags().BoolVar(&Arg_Fish          , "fish"         ,      false , "generate fish-completion script in CWD named diffee.fish")
 	// control input
 	rootCmd.Flags().BoolVarP(&Arg_All          , "all"          , "a", false , "don't ignore dotfiles")
 	rootCmd.Flags().IntVarP(&Arg_Depth         , "depth"        , "D", 0     , "limit depth, 0 is no limit and the default")
@@ -224,8 +242,12 @@ func main() {
 	rootCmd.Flags().BoolVarP(&Arg_NoEmpty      , "no-empty"     , "e", false , "do not show empty folders")
 	rootCmd.Flags().BoolVarP(&Arg_Orphans      , "orphans"      , "o", false , "show only orphans")
 	rootCmd.Flags().BoolVarP(&Arg_NoOrphans    , "no-orphans"   , "O", false , "do not show orphans")
-	rootCmd.Flags().BoolVarP(&Arg_LeftOrphans  , "left-orphans" , "L", false , "show only left orphans")
-	rootCmd.Flags().BoolVarP(&Arg_RightOrphans , "right-orphans", "R", false , "show only right orphans")
+	rootCmd.Flags().BoolVarP(&Arg_LeftOrphans  , "left-orphans" , "l", false , "show only left orphans")
+	rootCmd.Flags().BoolVarP(&Arg_RightOrphans , "right-orphans", "r", false , "show only right orphans")
+	rootCmd.Flags().BoolVarP(&Arg_LeftYounger  , "left-younger" , "y", false , "show only younger/newer files left")
+	rootCmd.Flags().BoolVarP(&Arg_RightYounger , "right-younger", "Y", false , "show only younger/newer files right")
+	rootCmd.Flags().BoolVarP(&Arg_LeftBigger   , "left-bigger"  , "b", false , "show only bigger files left")
+	rootCmd.Flags().BoolVarP(&Arg_RightBigger  , "right-bigger" , "B", false , "show only bigger files right")
 	rootCmd.Flags().BoolVarP(&Arg_Plain        , "plain"        , "p", false , "print differences in plain format, use --single-quotes/-q or --double-quotes/-Q to wrap in quotes, useful in combination with xargs")
 	rootCmd.Flags().BoolVarP(&Arg_SingleQuotes , "single-quotes", "q", false , "wrap plain output in single quotes")
 	rootCmd.Flags().BoolVarP(&Arg_DoubleQuotes , "double-quotes", "Q", false , "wrap plain output in double quotes")
@@ -237,8 +259,8 @@ func main() {
 	rootCmd.Flags().BoolVarP(&Arg_Swap         , "swap"         , "x", false , "swap sides")
 	rootCmd.Flags().BoolVarP(&Arg_Info         , "info"         , "n", false , "print file diff info")
 	rootCmd.Flags().BoolVarP(&Arg_NoColor      , "no-color"     , "C", false , "turn colored output off, overwrites NO_COLOR")
-	rootCmd.Flags().StringVarP(&Arg_LeftAlias  , "left-alias"   , "l", ""    , "display the given string as left root folder name")
-	rootCmd.Flags().StringVarP(&Arg_RightAlias , "right-alias"  , "r", ""    , "display the given string as right root folder name")
+	rootCmd.Flags().StringVarP(&Arg_LeftAlias  , "left-alias"   , "L", ""    , "display the given string as left root folder name")
+	rootCmd.Flags().StringVarP(&Arg_RightAlias , "right-alias"  , "R", ""    , "display the given string as right root folder name")
 	// rootCmd.Flags().BoolVarP(&Arg_ShortenRoot  , "shorten-root" , "S", false , "shorten the root path if possible")
 	// >>>
 
@@ -249,12 +271,32 @@ func main() {
 	}
 
 	if Arg_Bash {
-		err := rootCmd.GenBashCompletionFile("diffee.bash")
+		err := rootCmd.GenBashCompletionFileV2("diffee.bash", false)
 		if err != nil {
 			fmt.Println("Error generating bash completion:", err)
 			os.Exit(INTERNAL)
 		}
 		fmt.Println("Generated diffee.bash")
+		os.Exit(OK)
+	}
+
+	if Arg_Zsh {
+		err := rootCmd.GenZshCompletionFile("diffee.zsh")
+		if err != nil {
+			fmt.Println("Error generating zsh completion:", err)
+			os.Exit(INTERNAL)
+		}
+		fmt.Println("Generated diffee.zsh")
+		os.Exit(OK)
+	}
+
+	if Arg_Fish {
+		err := rootCmd.GenFishCompletionFile("diffee.fish", false)
+		if err != nil {
+			fmt.Println("Error generating fish completion:", err)
+			os.Exit(INTERNAL)
+		}
+		fmt.Println("Generated diffee.fish")
 		os.Exit(OK)
 	}
 }

@@ -472,6 +472,18 @@ func filterTrees(leftNode *tree.Node, rightNode *tree.Node) {// <<<
 		shouldHide = true
 	}
 
+	if Arg_LeftYounger && !(E.TimeDiff["left"] == Newer) {
+		shouldHide = true
+	} else if Arg_RightYounger && !(E.TimeDiff["right"] == Newer) {
+		shouldHide = true
+	}
+
+	if Arg_LeftBigger && !(E.SizeDiff["left"] == Bigger) {
+		shouldHide = true
+	} else if Arg_RightBigger && !(E.SizeDiff["right"] == Bigger) {
+		shouldHide = true
+	}
+
 	// --- 4. Type-Specific Filters ---
 	if E.IsDir {
 		// --- Directory-specific filters ---

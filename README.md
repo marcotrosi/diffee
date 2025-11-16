@@ -48,11 +48,13 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 ## Options
 ### General
 
-| Option         | Description                     |
-|----------------|---------------------------------|
-|`-h`/`--help`   | print help                      |
-|`-v`/`--version`| print version                   |
-|`-b`/`--bash`   | generate bash-completion script |
+| Option         | Description                                               |
+|----------------|-----------------------------------------------------------|
+|`-h`/`--help`   | print help                                                |
+|`-v`/`--version`| print version                                             |
+|`--bash`        | generate bash-completion script in CWD named `diffee.bash`|
+|`--zsh`         | generate bash-completion script in CWD named `diffee.zsh` |
+|`--fish`        | generate bash-completion script in CWD named `diffee.fish`|
 
 ### Control Input
 
@@ -76,6 +78,10 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 |`-O`/`--no-orphans`   | do not show orphans                              |
 |`-l`/`--left-orphans` | show only left orphans                           |
 |`-r`/`--right-orphans`| show only right orphans                          |
+|`-y`/`--left-younger` | show only younger/newer files left               |
+|`-Y`/`--right-younger`| show only younger/newer files right              |
+|`-b`/`--left-bigger`  | show only bigger files left                      |
+|`-B`/`--right-bigger` | show only bigger files right                     |
 |`-p`/`--plain`        | print differences in plain format</br>use `--single-quotes`/`-q` or `--double-quotes`/`-Q` to wrap in quotes</br>useful in combination with _xargs_ |
 |`-q`/`--single-quotes`| wrap plain output in single quotes               |
 |`-Q`/`--double-quotes`| wrap plain output in double quotes               |
@@ -95,8 +101,8 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 |`-x`/`--swap`                         | swap sides                                         |
 |`-n`/`--info`                         | print file diff info                               |
 |`-C`/`--no-color`                     | turn colored output off</b>overwrites `NO_COLOR`   |
-|`-l <string>`/`--left-alias <string>` | display the given string as left root folder name  |
-|`-r <string>`/`--right-alias <string>`| display the given string as right root folder name |
+|`-L <string>`/`--left-alias <string>` | display the given string as left root folder name  |
+|`-R <string>`/`--right-alias <string>`| display the given string as right root folder name |
 
 
 ## Building `diffee`
@@ -107,6 +113,7 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 ## ToDo
 
 ### Improvements
+- improve filtering logic and information display
 - how to handle big depths that don't fit on screen?
 - Maybe the performance can be improved by using multi-threading?
 
