@@ -117,6 +117,11 @@ func main() {
 				os.Exit(TOO_MANY_ARGS)
 			}
 
+			if Arg_Depth < 0 {
+				printError(fmt.Sprintf("--depth must be 0 or greater, got %d", Arg_Depth))
+				os.Exit(CMDLINE)
+			}
+
 			if Arg_Size  { XORDiffType += 1 }
 			if Arg_Time  { XORDiffType += 1 }
 			if Arg_CRC32 { XORDiffType += 1 }
@@ -263,7 +268,7 @@ func main() {
 	rootCmd.Flags().BoolVarP(&Arg_RightYounger , "right-younger", "Y", false , "show only younger/newer files right")
 	rootCmd.Flags().BoolVarP(&Arg_LeftBigger   , "left-bigger"  , "b", false , "show only bigger files left")
 	rootCmd.Flags().BoolVarP(&Arg_RightBigger  , "right-bigger" , "B", false , "show only bigger files right")
-	rootCmd.Flags().BoolVarP(&Arg_Plain        , "plain"        , "p", false , "print differences in plain format, use --single-quotes/-q or --double-quotes/-Q to wrap in quotes, useful in combination with xargs")
+	rootCmd.Flags().BoolVarP(&Arg_Plain        , "plain"        , "p", false , "print in plain text format, use --single-quotes/-q or --double-quotes/-Q to wrap in quotes, useful in combination with xargs")
 	rootCmd.Flags().BoolVarP(&Arg_SingleQuotes , "single-quotes", "q", false , "wrap plain output in single quotes")
 	rootCmd.Flags().BoolVarP(&Arg_DoubleQuotes , "double-quotes", "Q", false , "wrap plain output in double quotes")
 	// control comparison
@@ -275,7 +280,7 @@ func main() {
 	// control display
 	rootCmd.Flags().BoolVarP(&Arg_Swap         , "swap"         , "x", false , "swap sides")
 	rootCmd.Flags().BoolVarP(&Arg_Info         , "info"         , "n", false , "print file diff info")
-	rootCmd.Flags().BoolVarP(&Arg_NoColor      , "no-color"     , "C", false , "turn colored output off, overwrites NO_COLOR")
+	rootCmd.Flags().BoolVarP(&Arg_NoColor      , "no-color"     , "C", false , "turn colored output off, alternatively use the NO_COLOR env var")
 	rootCmd.Flags().StringVarP(&Arg_LeftAlias  , "left-alias"   , "L", ""    , "display the given string as left root folder name")
 	rootCmd.Flags().StringVarP(&Arg_RightAlias , "right-alias"  , "R", ""    , "display the given string as right root folder name")
 	// >>>
