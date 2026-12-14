@@ -1,3 +1,5 @@
+![diffee](./assets/diffee_header.jpg)
+
 # diffee
 
 `diffee` is a commandline folder comparison tool that offers a variety of outputs.
