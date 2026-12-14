@@ -34,7 +34,7 @@ var (
 	Arg_StrictCase    bool
 	Arg_Size         bool
 	Arg_Time         bool
-	Arg_CRC32        bool
+	Arg_Content      bool
 	Arg_Info         bool
 	Arg_Swap         bool
 	// Arg_ShortenRoot  bool
@@ -124,9 +124,9 @@ func main() {
 
 			if Arg_Size  { XORDiffType += 1 }
 			if Arg_Time  { XORDiffType += 1 }
-			if Arg_CRC32 { XORDiffType += 1 }
+			if Arg_Content { XORDiffType += 1 }
 			if XORDiffType > 1 {
-				printError("--size, --time and --crc32 are mutual exclusive, use only one")
+				printError("--size, --time and --content are mutual exclusive, use only one")
 				os.Exit(EXCLUSIVE_OPTS)
 			}
 
@@ -274,7 +274,7 @@ func main() {
 	// control comparison
 	rootCmd.Flags().BoolVarP(&Arg_Size         , "size"         , "s", false , "compare file size")
 	rootCmd.Flags().BoolVarP(&Arg_Time         , "time"         , "t", false , "compare modification time")
-	rootCmd.Flags().BoolVarP(&Arg_CRC32        , "crc32"        , "c", false , "compare CRC32 checksum")
+	rootCmd.Flags().BoolVarP(&Arg_Content      , "content"      , "c", false , "compare file content byte by byte (the default), with --info the position of the first difference is shown")
 	rootCmd.Flags().BoolVarP(&Arg_CaseSensitive, "case-sensitive", "k", false , "names that differ in casing only are still compared with each other, but count as different")
 	rootCmd.Flags().BoolVarP(&Arg_StrictCase   , "strict-case"   , "K", false , "names that differ in casing are different files (orphans)")
 	// control display

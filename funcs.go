@@ -3,6 +3,8 @@ package main
 // imports <<<
 import (
 	"os"
+	"io"
+	"bytes"
 	"io/fs"
 	"fmt"
 	"sort"
@@ -12,7 +14,6 @@ import (
 	"regexp"
 	"strings"
 	"strconv"
-	"github.com/codingsince1985/checksum"
 	"github.com/charmbracelet/lipgloss"
 	"golang.org/x/term"
 	"diffee/tree"
@@ -41,7 +42,8 @@ type Entry struct {
 	Name       string
 	IsDir      bool
 	IsDotfile  bool
-	IsDiff     bool
+	IsDiff     bool  // content differs, only computed when needed, see needContentCompare()
+	DiffOffset int64 // 1-based position of the first differing byte, 0 if unknown or not different
 	IsCaseDiff bool // both sides exist and the names differ in casing only (not with --strict-case)
 	IsEmpty    bool // empty on disk on both sides (a missing side counts as empty)
 	                // files: size 0, folders: no entries at all, hidden ones included
@@ -56,7 +58,6 @@ type Entry struct {
 	RealName   map[string]string // name as it is on disk, left and right can differ in casing
 	Size       map[string]int64
 	ModTime    map[string]time.Time
-	Checksum   map[string]string
 
 	IsMissing  map[string]bool
 	IsOrphan   map[string]bool
@@ -124,6 +125,73 @@ func isDirectory(dirpath string) bool {// <<<
 		return false
 	}
 	return fileInfo.IsDir()
+}// >>>
+
+func needContentCompare() bool {// <<<
+// file contents are only read if the result is used:
+// in content mode (-c or no -s/-t) for -d/-m filtering, or for the -c colors and info
+	if Arg_Size || Arg_Time {
+		return false
+	}
+	return Arg_Diff || Arg_Same || Arg_Content
+}// >>>
+
+func compareFiles(leftpath string, rightpath string, leftsize int64, rightsize int64, needoffset bool) (bool, int64) {// <<<
+// compareFiles compares two files byte by byte, block wise, and stops at the first difference.
+// returns: differs, 1-based position of the first differing byte (0 if not different or unknown)
+// files with different sizes are only read if the position is needed (needoffset).
+// if one file is the beginning of the other, the position is the first byte after the shorter file.
+
+	if leftsize != rightsize && !needoffset {
+		return true, 0
+	}
+	if leftsize == 0 && rightsize == 0 {
+		return false, 0
+	}
+
+	LeftFile, LErr := os.Open(leftpath)
+	if LErr != nil {
+		return true, 0 // can not be read, treat as different
+	}
+	defer LeftFile.Close()
+
+	RightFile, RErr := os.Open(rightpath)
+	if RErr != nil {
+		return true, 0
+	}
+	defer RightFile.Close()
+
+	const BlockSize = 64 * 1024
+	LeftBuf  := make([]byte, BlockSize)
+	RightBuf := make([]byte, BlockSize)
+	var Pos int64 = 0 // bytes compared so far
+
+	for {
+		LN, LErr := io.ReadFull(LeftFile , LeftBuf)
+		RN, RErr := io.ReadFull(RightFile, RightBuf)
+
+		N := min(LN, RN)
+		if !bytes.Equal(LeftBuf[:N], RightBuf[:N]) {
+			for i := 0; i < N; i++ {
+				if LeftBuf[i] != RightBuf[i] {
+					return true, Pos + int64(i) + 1
+				}
+			}
+		}
+		if LN != RN { // one file ended earlier
+			return true, Pos + int64(N) + 1
+		}
+		Pos += int64(N)
+
+		LDone := (LErr == io.EOF || LErr == io.ErrUnexpectedEOF)
+		RDone := (RErr == io.EOF || RErr == io.ErrUnexpectedEOF)
+		if LDone && RDone {
+			return false, 0 // both ended at the same position without difference
+		}
+		if (LErr != nil && !LDone) || (RErr != nil && !RDone) {
+			return true, 0 // read error, treat as different
+		}
+	}
 }// >>>
 
 func isEmptyFolder(dirpath string) bool {// <<<
@@ -379,7 +447,6 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]Pat
 
 		var LeftSize       int64     = 0
 		var LeftModTime    time.Time = time.Time{}
-		var LeftChecksum   string    = ""
 		var LeftIsOrphan   bool      = false
 		var LeftIsMissing  bool      = false
 		var LeftSizeState  SizeDiffState = SameSize
@@ -387,7 +454,6 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]Pat
 
 		var RightSize      int64     = 0
 		var RightModTime   time.Time = time.Time{}
-		var RightChecksum  string    = ""
 		var RightIsOrphan  bool      = false
 		var RightIsMissing bool      = false
 		var RightSizeState  SizeDiffState = SameSize
@@ -402,7 +468,6 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]Pat
 			if IsDir == false {
 				LeftSize       = LeftFileInfo.Size()
 				LeftModTime    = LeftFileInfo.ModTime()
-				LeftChecksum,_ = checksum.CRC32(LeftPath)
 			}
 		}
 
@@ -415,7 +480,6 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]Pat
 			if IsDir == false {
 				RightSize       = RightFileInfo.Size()
 				RightModTime    = RightFileInfo.ModTime()
-				RightChecksum,_ = checksum.CRC32(RightPath)
 			}
 		}
 
@@ -447,6 +511,13 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]Pat
 			}
 		}
 
+		// content comparison, only for files that exist on both sides and only when the result is used
+		var IsDiff     bool  = false
+		var DiffOffset int64 = 0
+		if IsDir == false && !LeftIsMissing && !RightIsMissing && needContentCompare() {
+			IsDiff, DiffOffset = compareFiles(LeftPath, RightPath, LeftSize, RightSize, Arg_Content && Arg_Info)
+		}
+
 		// empty on disk, a missing side counts as empty
 		var IsEmpty bool
 		if IsDir {
@@ -464,7 +535,8 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]Pat
 			Name      : Name,
 			IsDir     : IsDir,
 			IsDotfile : IsDotfile,
-			IsDiff    : (LeftChecksum != RightChecksum),
+			IsDiff    : IsDiff,
+			DiffOffset: DiffOffset,
 			IsEmpty   : IsEmpty,
 			IsCaseDiff: (!LeftIsMissing && !RightIsMissing && LeftName != RightName),
 
@@ -472,7 +544,6 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]Pat
 			RealName : map[string]string        { "left": LeftName     , "right": RightName      },
 			Size     : map[string]int64         { "left": LeftSize     , "right": RightSize      },
 			ModTime  : map[string]time.Time     { "left": LeftModTime  , "right": RightModTime   },
-			Checksum : map[string]string        { "left": LeftChecksum , "right": RightChecksum  },
 			IsMissing: map[string]bool          { "left": LeftIsMissing, "right": RightIsMissing },
 			IsOrphan : map[string]bool          { "left": LeftIsOrphan , "right": RightIsOrphan  },
 			SizeDiff : map[string]SizeDiffState { "left": LeftSizeState, "right": RightSizeState },
@@ -517,11 +588,11 @@ func decorateText(entry *Entry, side string) string {// <<<
 				Info = " (" + (*entry).ModTime[side].Format(time.RFC3339) + ")"
 			}
 
-		} else if Arg_CRC32 {
+		} else if Arg_Content {
 			if (*entry).IsDiff {
 				Style = StyleDiff
-				if Arg_Info {
-					Info = " (" + (*entry).Checksum[side] + ")"
+				if Arg_Info && (*entry).DiffOffset > 0 {
+					Info = " (differs at byte " + strconv.FormatInt((*entry).DiffOffset, 10) + ")"
 				}
 			}
 		}
@@ -634,7 +705,7 @@ func fileDiffers(E *Entry) bool {// <<<
 	} else if Arg_Time {
 		return E.TimeDiff["left"] != SameTime
 	}
-	return E.IsDiff // CRC32, also the default
+	return E.IsDiff // content, also the default
 }// >>>
 
 func parentPath(normpath string) string {// <<<
