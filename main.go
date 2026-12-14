@@ -49,7 +49,9 @@ var (
 	Arg_RightBigger  bool
 	Arg_Files        bool
 	Arg_Folders      bool
-	Arg_NoEmpty      bool
+	Arg_HideEmptyFolders   bool
+	Arg_IgnoreEmptyFiles   bool
+	Arg_IgnoreEmptyFolders bool
 	Arg_Diff         bool
 	Arg_Same         bool
 	Arg_Bash         bool
@@ -240,11 +242,13 @@ func main() {
 	rootCmd.Flags().VarP(&Arg_Include          , "include"      , "I",         "include matching paths into diff, can be used multiple times, if --include and --exclude are used together then --include is applied first")
 	rootCmd.Flags().VarP(&Arg_Exclude          , "exclude"      , "E",         "exclude matching paths from diff, can be used multiple times, if --include and --exclude are used together then --include is applied first")
 	// control output
-	rootCmd.Flags().BoolVarP(&Arg_Diff         , "diff"         , "d", false , "show only files that differ")
-	rootCmd.Flags().BoolVarP(&Arg_Same         , "same"         , "m", false , "show only files that are the same")
+	rootCmd.Flags().BoolVarP(&Arg_Diff         , "diff"         , "d", false , "show only files and folders that differ, a folder differs if anything inside differs")
+	rootCmd.Flags().BoolVarP(&Arg_Same         , "same"         , "m", false , "show only files and folders that are the same")
 	rootCmd.Flags().BoolVarP(&Arg_Files        , "files"        , "f", false , "show only files")
 	rootCmd.Flags().BoolVarP(&Arg_Folders      , "folders"      , "F", false , "show only folders")
-	rootCmd.Flags().BoolVarP(&Arg_NoEmpty      , "no-empty"     , "e", false , "do not show empty folders")
+	rootCmd.Flags().BoolVarP(&Arg_HideEmptyFolders  , "hide-empty-folders"  , "e", false , "hide folders that appear empty after filtering")
+	rootCmd.Flags().BoolVarP(&Arg_IgnoreEmptyFiles  , "ignore-empty-files"  , "z", false , "ignore files that are empty on disk (empty or not existing on both sides)")
+	rootCmd.Flags().BoolVarP(&Arg_IgnoreEmptyFolders, "ignore-empty-folders", "Z", false , "ignore folders that are empty on disk (empty or not existing on both sides, hidden files count as content)")
 	rootCmd.Flags().BoolVarP(&Arg_Orphans      , "orphans"      , "o", false , "show only orphans")
 	rootCmd.Flags().BoolVarP(&Arg_NoOrphans    , "no-orphans"   , "O", false , "do not show orphans")
 	rootCmd.Flags().BoolVarP(&Arg_LeftOrphans  , "left-orphans" , "l", false , "show only left orphans")

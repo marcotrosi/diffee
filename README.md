@@ -69,11 +69,13 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 
 | Option               | Description                                      |
 |----------------------|--------------------------------------------------|
-|`-d`/`--diff`         | show only files that differ                      |
-|`-m`/`--same`         | show only files that are the same                |
+|`-d`/`--diff`         | show only files and folders that differ</br>a folder differs if it is an orphan or anything inside differs</br>orphans always differ |
+|`-m`/`--same`         | show only files and folders that are the same</br>a folder is the same if everything inside is the same, empty folders on both sides are the same |
 |`-f`/`--files`        | show only files                                  |
 |`-F`/`--folders`      | show only folders                                |
-|`-e`/`--no-empty`     | do not show empty folders                        |
+|`-e`/`--hide-empty-folders`  | hide folders that appear empty after filtering</br>they may still contain files or folders on disk |
+|`-z`/`--ignore-empty-files`  | ignore files that are empty on disk</br>empty means size 0 on both sides, or size 0 on one side and not existing on the other |
+|`-Z`/`--ignore-empty-folders`| ignore folders that are empty on disk</br>empty means no entries at all on both sides, or no entries on one side and not existing on the other</br>hidden files and folders count as content, also without `--all` |
 |`-o`/`--orphans`      | show only orphans                                |
 |`-O`/`--no-orphans`   | do not show orphans                              |
 |`-l`/`--left-orphans` | show only left orphans                           |
@@ -122,6 +124,7 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 - config file and/or env vars for default flags and colors - only if user feedback demands it
 - second `--all` or `--All/-A` to also not skip .git folders?
 - `-I` like `--respect-vcs-ignore` (see fd / rg options)
+- color folders by their diff status (a folder is different if anything inside differs), currently only files are colored
 - create diff report (html, pdf)
 - `--interactive/-i` interactive mode to bring it much closer to `Beyond Compare`.
     - has to use some kind of view/window in case the tree doesn't fit on its half side

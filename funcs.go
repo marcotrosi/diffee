@@ -43,6 +43,11 @@ type Entry struct {
 	IsDotfile  bool
 	IsDiff     bool
 	IsCaseDiff bool // only with --ignore-case: names differ in casing only
+	IsEmpty    bool // empty on disk on both sides (a missing side counts as empty)
+	                // files: size 0, folders: no entries at all, hidden ones included
+	                // folders are only checked with --ignore-empty-folders
+	Differs    bool // set by selectEntries(): file: orphan or different content (depends on -s/-t/-c)
+	                //                          folder: orphan or anything inside differs
 	IsMatch    bool // set by selectEntries(): entry matches the filters itself, used by plain output
 	Visible    bool // set by selectEntries(): IsMatch or a folder with a visible child, used by tree output
 
@@ -119,6 +124,17 @@ func isDirectory(dirpath string) bool {// <<<
 		return false
 	}
 	return fileInfo.IsDir()
+}// >>>
+
+func isEmptyFolder(dirpath string) bool {// <<<
+// true only if the folder has no entries at all, hidden ones included
+	Dir, Err := os.Open(dirpath)
+	if Err != nil {
+		return false // can not be read, do not treat it as empty
+	}
+	defer Dir.Close()
+	Names, _ := Dir.Readdirnames(1)
+	return len(Names) == 0
 }// >>>
 
 func getUnionSetOfDirContents(left string, right string, ListOfPaths *[]PathPair) {// <<<
@@ -431,6 +447,17 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]Pat
 			}
 		}
 
+		// empty on disk, a missing side counts as empty
+		var IsEmpty bool
+		if IsDir {
+			if Arg_IgnoreEmptyFolders { // only read the folders when needed
+				IsEmpty = (LeftIsMissing  || isEmptyFolder(LeftPath)) &&
+				          (RightIsMissing || isEmptyFolder(RightPath))
+			}
+		} else {
+			IsEmpty = (LeftSize == 0 && RightSize == 0) // a missing side has size 0
+		}
+
 		NewEntry := Entry {
 
 			NormPath  : NormPath,
@@ -438,6 +465,7 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]Pat
 			IsDir     : IsDir,
 			IsDotfile : IsDotfile,
 			IsDiff    : (LeftChecksum != RightChecksum),
+			IsEmpty   : IsEmpty,
 			IsCaseDiff: (!LeftIsMissing && !RightIsMissing && LeftName != RightName),
 
 			Path     : map[string]string        { "left": LeftPath     , "right": RightPath      },
@@ -568,37 +596,43 @@ func entryMatches(E *Entry) bool {// <<<
 		return false
 	}
 
+	// --- empty on disk ---
+	if E.IsEmpty && ((E.IsDir && Arg_IgnoreEmptyFolders) || (!E.IsDir && Arg_IgnoreEmptyFiles)) {
+		return false
+	}
+
+	// --- diff/same filters, for files and folders ---
+	if Arg_Diff && !E.Differs {
+		return false
+	} else if Arg_Same && E.Differs {
+		return false
+	}
+
+	// --- type filters, applied last: "of all selected entries keep only files/folders" ---
 	if E.IsDir {
-		// --- folder filters ---
 		if Arg_Files {     // folders are only shown as parents of visible files
 			return false
 		}
-		// note: --no-empty needs to know the children, it is handled in selectEntries()
+		// note: --hide-empty-folders needs to know the children, it is handled in selectEntries()
 	} else {
-		// --- file filters ---
 		if Arg_Folders {
-			return false
-		}
-
-		var isSame bool
-		if E.IsOrphan["left"] || E.IsOrphan["right"] {
-			isSame = false // an orphan is always a difference, in every comparison mode
-		} else if Arg_Size {
-			isSame = (E.SizeDiff["left"] == SameSize && E.SizeDiff["right"] == SameSize)
-		} else if Arg_Time {
-			isSame = (E.TimeDiff["left"] == SameTime && E.TimeDiff["right"] == SameTime)
-		} else {
-			isSame = !E.IsDiff
-		}
-
-		if Arg_Diff && isSame {
-			return false
-		} else if Arg_Same && !isSame {
 			return false
 		}
 	}
 
 	return true
+}// >>>
+
+func fileDiffers(E *Entry) bool {// <<<
+// a file differs if it is an orphan or if it differs in the selected comparison mode
+	if E.IsOrphan["left"] || E.IsOrphan["right"] {
+		return true // an orphan is always a difference, in every comparison mode
+	} else if Arg_Size {
+		return E.SizeDiff["left"] != SameSize
+	} else if Arg_Time {
+		return E.TimeDiff["left"] != SameTime
+	}
+	return E.IsDiff // CRC32, also the default
 }// >>>
 
 func parentPath(normpath string) string {// <<<
@@ -612,9 +646,11 @@ func parentPath(normpath string) string {// <<<
 }// >>>
 
 func selectEntries(contents *[]Entry) {// <<<
-// selectEntries is the ONLY place that decides what is shown. It sets Entry.Visible.
-// Rule: IsMatch: the entry matches the filters itself (entryMatches),
-//                with --no-empty a folder without visible children never matches.
+// selectEntries is the ONLY place that decides what is shown.
+// It sets Entry.Differs, Entry.IsMatch and Entry.Visible.
+// Rule: Differs: see Entry struct, a folder differs if anything inside differs.
+//       IsMatch: the entry matches the filters itself (entryMatches),
+//                with --hide-empty-folders a folder without visible children never matches.
 //       Visible: IsMatch, or a folder with at least one visible child.
 // The tree output uses Visible (parents are needed to draw the tree),
 // the plain output uses IsMatch (only the entries that were asked for).
@@ -622,11 +658,23 @@ func selectEntries(contents *[]Entry) {// <<<
 // Walking it backwards means all children are decided before their parent.
 
 	var HasVisibleChild = make(map[string]bool) // key: NormPath of the parent folder
+	var HasDiffChild    = make(map[string]bool) // key: NormPath of the parent folder
 
 	for i := len(*contents)-1; i >= 1; i-- {
 		E := &(*contents)[i]
 
-		if E.IsDir && Arg_NoEmpty && !HasVisibleChild[E.NormPath] {
+		// 1. does it differ? (independent of the output filters)
+		if E.IsDir {
+			E.Differs = E.IsOrphan["left"] || E.IsOrphan["right"] || HasDiffChild[E.NormPath]
+		} else {
+			E.Differs = fileDiffers(E)
+		}
+		if E.Differs {
+			HasDiffChild[parentPath(E.NormPath)] = true
+		}
+
+		// 2. is it shown?
+		if E.IsDir && Arg_HideEmptyFolders && !HasVisibleChild[E.NormPath] {
 			E.IsMatch = false // empty (after filtering) folder
 		} else {
 			E.IsMatch = entryMatches(E)
