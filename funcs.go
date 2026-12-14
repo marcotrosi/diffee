@@ -229,9 +229,17 @@ func getUnionSetOfDirContents(left string, right string, ListOfPaths *[]PathPair
 			}
 		}
 
-		if Arg_All == false {
-			NameChunk := NameRegEx.FindString(fpath)
-			if NameChunk[:1] == "." {
+		// dotfiles: skipped by default, -a adds them except .git, -A adds .git too
+		// (.git can be a folder, or a file in git worktrees and submodules)
+		NameChunk := NameRegEx.FindString(fpath)
+		if NameChunk[:1] == "." {
+			Skip := false
+			if !Arg_All && !Arg_AllWithGit {
+				Skip = true
+			} else if NameChunk == ".git" && !Arg_AllWithGit {
+				Skip = true
+			}
+			if Skip {
 				if info.IsDir() {
 					return filepath.SkipDir
 				} else {

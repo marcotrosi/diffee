@@ -30,6 +30,7 @@ var (
 	Arg_SingleQuotes bool
 	Arg_DoubleQuotes bool
 	Arg_All          bool
+	Arg_AllWithGit   bool
 	Arg_CaseSensitive bool
 	Arg_StrictCase    bool
 	Arg_Size         bool
@@ -248,7 +249,8 @@ func main() {
 	rootCmd.Flags().BoolVar(&Arg_Zsh           , "zsh"          ,      false , "generate zsh-completion script in CWD named diffee.zsh")
 	rootCmd.Flags().BoolVar(&Arg_Fish          , "fish"         ,      false , "generate fish-completion script in CWD named diffee.fish")
 	// control input
-	rootCmd.Flags().BoolVarP(&Arg_All          , "all"          , "a", false , "don't ignore dotfiles")
+	rootCmd.Flags().BoolVarP(&Arg_All          , "all"          , "a", false , "don't ignore dotfiles, except .git")
+	rootCmd.Flags().BoolVarP(&Arg_AllWithGit   , "all-with-git" , "A", false , "don't ignore dotfiles, including .git")
 	rootCmd.Flags().IntVarP(&Arg_Depth         , "depth"        , "D", 0     , "limit depth, 0 is no limit and the default")
 	rootCmd.Flags().VarP(&Arg_Include          , "include"      , "I",         "include matching paths into diff, can be used multiple times, if --include and --exclude are used together then --include is applied first")
 	rootCmd.Flags().VarP(&Arg_Exclude          , "exclude"      , "E",         "exclude matching paths from diff, can be used multiple times, if --include and --exclude are used together then --include is applied first")

@@ -60,7 +60,8 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 
 | Option                         | Description                                |
 |--------------------------------|--------------------------------------------|
-|`-a`/`--all`                    | don't ignore dotfiles                      |
+|`-a`/`--all`                    | don't ignore dotfiles, except `.git`       |
+|`-A`/`--all-with-git`           | don't ignore dotfiles, including `.git`</br>`.git` can be a folder, or a file in git worktrees and submodules |
 |`-D <num>`/`--depth <num>`      | limit depth, 0 is no limit and the default |
 |`-I <regex>`/`--include <regex>`| include matching paths into diff</br>can be used multiple times</br>if `--include` and `--exclude` are used together then `--include` is applied first |
 |`-E <regex>`/`--exclude <regex>`| exclude matching paths from diff</br>can be used multiple times</br>if `--include` and `--exclude` are used together then `--include` is applied first |
@@ -126,9 +127,8 @@ different casing is ignored. Use `-k` to count the casing as a difference, or `-
 
 ### Features
 - config file and/or env vars for default flags and colors - only if user feedback demands it
-- second `--all` or `--All/-A` to also not skip .git folders?
-- `--respect-vcs-ignore` (see fd / rg options)
-- color folders by their diff status (a folder is different if anything inside differs), currently only files are colored
+- `--respect-gitignore` (see fd / rg options), git only
+- interactive mode: color collapsed folders purple if they are different (a folder is different if anything inside differs), currently only files and orphan folders are colored
 - create diff report (html, pdf)
 - `--interactive/-i` interactive mode to bring it much closer to `Beyond Compare`.
     - has to use some kind of view/window in case the tree doesn't fit on its half side
