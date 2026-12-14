@@ -27,6 +27,7 @@ var (
 	Arg_Version      bool
 	Arg_Help         bool
 	Arg_Plain        bool
+	Arg_Interactive  bool
 	Arg_SingleQuotes bool
 	Arg_DoubleQuotes bool
 	Arg_All          bool
@@ -155,6 +156,11 @@ func main() {
 				os.Exit(EXCLUSIVE_OPTS)
 			}
 
+			if Arg_Interactive && Arg_Plain {
+				printError("--interactive and --plain can not be used together, use only one")
+				os.Exit(EXCLUSIVE_OPTS)
+			}
+
 			if Arg_Diff && Arg_Same {
 				printError("--diff and --same can not be used together, use only one")
 				os.Exit(EXCLUSIVE_OPTS)
@@ -228,10 +234,13 @@ func main() {
 			}// >>>
 
 			// start interactive comparison <<<
-			// if Interactive {
-			// runInteractive(&DirContentInformation)
-			// os.Exit(OK)
-			// } // >>>
+			if Arg_Interactive {
+				if Err := runInteractive(&DirContentInformation); Err != nil {
+					printError(fmt.Sprintf("interactive mode failed: %v", Err))
+					os.Exit(INTERNAL)
+				}
+				os.Exit(OK)
+			} // >>>
 
 			// print side by side comparison <<<
 			printSideBySide(&DirContentInformation)
@@ -270,6 +279,7 @@ func main() {
 	rootCmd.Flags().BoolVarP(&Arg_RightYounger , "right-younger", "Y", false , "show only younger/newer files right")
 	rootCmd.Flags().BoolVarP(&Arg_LeftBigger   , "left-bigger"  , "b", false , "show only bigger files left")
 	rootCmd.Flags().BoolVarP(&Arg_RightBigger  , "right-bigger" , "B", false , "show only bigger files right")
+	rootCmd.Flags().BoolVarP(&Arg_Interactive  , "interactive"  , "i", false , "interactive mode, browse both trees side by side (j/k move, l/h open/close folders, q quit)")
 	rootCmd.Flags().BoolVarP(&Arg_Plain        , "plain"        , "p", false , "print in plain text format, use --single-quotes/-q or --double-quotes/-Q to wrap in quotes, useful in combination with xargs")
 	rootCmd.Flags().BoolVarP(&Arg_SingleQuotes , "single-quotes", "q", false , "wrap plain output in single quotes")
 	rootCmd.Flags().BoolVarP(&Arg_DoubleQuotes , "double-quotes", "Q", false , "wrap plain output in double quotes")

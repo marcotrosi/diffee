@@ -121,9 +121,22 @@ different casing is ignored. Use `-k` to count the casing as a difference, or `-
 ## ToDo
 
 ### Improvements
-- improve filtering logic and information display
 - how to handle big depths that don't fit on screen?
-- Maybe the performance can be improved by using multi-threading?
+- performance for big projects, measure first, then improve
+    - measure on a big project, to see if the scan, the content comparison or the output is the slow part:
+      `time diffee A B` (scan only), `time diffee -s -d A B` (+ size/time), `time diffee -d A B` (+ content)
+    - cheap wins without threads:
+        - use `filepath.WalkDir` instead of `filepath.Walk` (does not read the file info of every entry while walking)
+        - do not `os.Stat` every path a second time after the scan, reuse the scan info or only stat when a flag needs it
+    - parallel work:
+        - scan left and right side at the same time (simple first step)
+        - compare several file pairs at the same time (helps most on SSDs and network drives, only runs with `-d/-m/-c`)
+    - check if rendering a huge tree (lipgloss) is slow too
+    - not the same as interactive mode: interactive mode needs work in the background to stay responsive (progress,
+      partial results), not necessarily parallel work; a fast core (scan → compare → select) that can run in the
+      background and redo a part of the tree helps both
+- windows support: big projects are on windows, the scan uses `/` based path functions (`path` instead of
+  `path/filepath`), needs a test run on windows (`GOOS=windows go build`)
 
 ### Features
 - config file and/or env vars for default flags and colors - only if user feedback demands it

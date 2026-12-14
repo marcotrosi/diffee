@@ -14,7 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"strconv"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"golang.org/x/term"
 	"diffee/tree"
 ) // >>>
@@ -886,7 +886,7 @@ func printSideBySide(contents *[]Entry) {// <<<
 	}
 
 	Output = lipgloss.JoinHorizontal(lipgloss.Top, strings.Join(LeftTree.RenderTree(), "\n"), strings.Join(RightTree.SetRenderOffset(RightSideOffset).RenderTree(), "\n"))
-	fmt.Println(Output)
+	lipgloss.Println(Output) // lipgloss v2: adapts colors to the terminal, strips them when piped or with NO_COLOR
 }// >>>
 
 func printPlain(contents *[]Entry, QuoteChar string) {// <<<
