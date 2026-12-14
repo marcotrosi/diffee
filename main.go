@@ -30,7 +30,8 @@ var (
 	Arg_SingleQuotes bool
 	Arg_DoubleQuotes bool
 	Arg_All          bool
-	Arg_IgnoreCase   bool
+	Arg_CaseSensitive bool
+	Arg_StrictCase    bool
 	Arg_Size         bool
 	Arg_Time         bool
 	Arg_CRC32        bool
@@ -140,6 +141,11 @@ func main() {
 
 			if Arg_LeftBigger && Arg_RightBigger {
 				printError("--left-bigger and --right-bigger can not be used together, use only one")
+				os.Exit(EXCLUSIVE_OPTS)
+			}
+
+			if Arg_CaseSensitive && Arg_StrictCase {
+				printError("--case-sensitive and --strict-case can not be used together, use only one")
 				os.Exit(EXCLUSIVE_OPTS)
 			}
 
@@ -264,7 +270,8 @@ func main() {
 	rootCmd.Flags().BoolVarP(&Arg_Size         , "size"         , "s", false , "compare file size")
 	rootCmd.Flags().BoolVarP(&Arg_Time         , "time"         , "t", false , "compare modification time")
 	rootCmd.Flags().BoolVarP(&Arg_CRC32        , "crc32"        , "c", false , "compare CRC32 checksum")
-	rootCmd.Flags().BoolVarP(&Arg_IgnoreCase   , "ignore-case"  , "k", false , "ignore casing of file and folder names, pairs that differ in casing only are highlighted")
+	rootCmd.Flags().BoolVarP(&Arg_CaseSensitive, "case-sensitive", "k", false , "names that differ in casing only are still compared with each other, but count as different")
+	rootCmd.Flags().BoolVarP(&Arg_StrictCase   , "strict-case"   , "K", false , "names that differ in casing are different files (orphans)")
 	// control display
 	rootCmd.Flags().BoolVarP(&Arg_Swap         , "swap"         , "x", false , "swap sides")
 	rootCmd.Flags().BoolVarP(&Arg_Info         , "info"         , "n", false , "print file diff info")

@@ -42,7 +42,7 @@ type Entry struct {
 	IsDir      bool
 	IsDotfile  bool
 	IsDiff     bool
-	IsCaseDiff bool // only with --ignore-case: names differ in casing only
+	IsCaseDiff bool // both sides exist and the names differ in casing only (not with --strict-case)
 	IsEmpty    bool // empty on disk on both sides (a missing side counts as empty)
 	                // files: size 0, folders: no entries at all, hidden ones included
 	                // folders are only checked with --ignore-empty-folders
@@ -53,7 +53,7 @@ type Entry struct {
 
 	// different for left and right
 	Path       map[string]string
-	RealName   map[string]string // name as it is on disk, can differ in casing with --ignore-case
+	RealName   map[string]string // name as it is on disk, left and right can differ in casing
 	Size       map[string]int64
 	ModTime    map[string]time.Time
 	Checksum   map[string]string
@@ -265,7 +265,7 @@ func childrenByParent(set map[string]struct{}) map[string][]string {// <<<
 func matchPaths(leftset map[string]struct{}, rightset map[string]struct{}) []PathPair {// <<<
 // matchPaths pairs the entries of both sides folder by folder, using the real names.
 // 1. names that are exactly the same are paired
-// 2. with --ignore-case, remaining names that only differ in casing are paired
+// 2. unless --strict-case, remaining names that only differ in casing are paired
 // 3. everything else is an orphan
 // Index 0 of the result is always the root.
 
@@ -297,7 +297,7 @@ func matchPaths(leftset map[string]struct{}, rightset map[string]struct{}) []Pat
 		}
 
 		// 2. case-insensitive matches among the remaining names
-		if Arg_IgnoreCase {
+		if !Arg_StrictCase {
 			for i, n := range LeftNames {
 				if Partner[i] != -1 {
 					continue
@@ -497,7 +497,7 @@ func decorateText(entry *Entry, side string) string {// <<<
 
 	} else {
 
-		if (*entry).IsCaseDiff { // can be overruled by the comparison styles below
+		if Arg_CaseSensitive && (*entry).IsCaseDiff { // can be overruled by the comparison styles below
 			Style = StyleCase
 		}
 
@@ -627,6 +627,8 @@ func fileDiffers(E *Entry) bool {// <<<
 // a file differs if it is an orphan or if it differs in the selected comparison mode
 	if E.IsOrphan["left"] || E.IsOrphan["right"] {
 		return true // an orphan is always a difference, in every comparison mode
+	} else if Arg_CaseSensitive && E.IsCaseDiff {
+		return true // the name differs in casing, in every comparison mode
 	} else if Arg_Size {
 		return E.SizeDiff["left"] != SameSize
 	} else if Arg_Time {
@@ -665,7 +667,8 @@ func selectEntries(contents *[]Entry) {// <<<
 
 		// 1. does it differ? (independent of the output filters)
 		if E.IsDir {
-			E.Differs = E.IsOrphan["left"] || E.IsOrphan["right"] || HasDiffChild[E.NormPath]
+			E.Differs = E.IsOrphan["left"] || E.IsOrphan["right"] || HasDiffChild[E.NormPath] ||
+			            (Arg_CaseSensitive && E.IsCaseDiff)
 		} else {
 			E.Differs = fileDiffers(E)
 		}

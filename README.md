@@ -95,7 +95,11 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 |`-s`/`--size`        | compare file size         |
 |`-t`/`--time`        | compare modification time |
 |`-c`/`--crc32`       | compare CRC32 checksum    |
-|`-k`/`--ignore-case` | ignore casing of file and folder names</br>by default names are case-sensitive, so `file.txt` and `File.txt` are two orphans</br>with `-k` they are compared with each other and highlighted in orange |
+|`-k`/`--case-sensitive` | names that differ in casing only are compared with each other, but count as different</br>highlighted in orange if the name is the only difference |
+|`-K`/`--strict-case`    | names that differ in casing are different files, so `file.txt` and `File.txt` are two orphans</br>careful: on case-insensitive file systems (e.g. macOS default) the "missing" counterpart path may exist under a different casing |
+
+By default names are compared case-insensitively: `file.txt` and `File.txt` are compared with each other and the
+different casing is ignored. Use `-k` to count the casing as a difference, or `-K` to treat them as different files.
 
 ### Control Display
 
