@@ -42,9 +42,13 @@ type Entry struct {
 	IsDir      bool
 	IsDotfile  bool
 	IsDiff     bool
+	IsCaseDiff bool // only with --ignore-case: names differ in casing only
+	IsMatch    bool // set by selectEntries(): entry matches the filters itself, used by plain output
+	Visible    bool // set by selectEntries(): IsMatch or a folder with a visible child, used by tree output
 
 	// different for left and right
 	Path       map[string]string
+	RealName   map[string]string // name as it is on disk, can differ in casing with --ignore-case
 	Size       map[string]int64
 	ModTime    map[string]time.Time
 	Checksum   map[string]string
@@ -71,6 +75,7 @@ var (
 	StyleNewer   = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
 	StyleOlder   = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 	StyleDiff    = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
+	StyleCase    = lipgloss.NewStyle().Foreground(lipgloss.Color("208"))
 
 	SizeStyles = map[SizeDiffState]lipgloss.Style{
 		SameSize: lipgloss.NewStyle(),
@@ -101,6 +106,7 @@ func setNoColor() {// <<<
 	StyleNewer   = lipgloss.NewStyle()
 	StyleOlder   = lipgloss.NewStyle()
 	StyleDiff    = lipgloss.NewStyle()
+	StyleCase    = lipgloss.NewStyle()
 }// >>>
 
 func isDir(dirpath string) bool {// <<<
@@ -115,18 +121,19 @@ func isDirectory(dirpath string) bool {// <<<
 	return fileInfo.IsDir()
 }// >>>
 
-func getUnionSetOfDirContents(left string, right string, ListOfPaths *[]string) {// <<<
+func getUnionSetOfDirContents(left string, right string, ListOfPaths *[]PathPair) {// <<<
 
 	var Root string
-	var SetOfPaths = make(map[string]struct{})
+	var LeftSet    = make(map[string]struct{}) // real relative paths found on the left side
+	var RightSet   = make(map[string]struct{}) // real relative paths found on the right side
+	var SetOfPaths map[string]struct{}         // points to the set of the side currently walked
 
 	WalkerFunc := func(fpath string, info fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
 
-		if fpath == Root {
-			SetOfPaths["."] = struct{}{}
+		if fpath == Root { // the root itself is not part of the set
 			return nil
 		}
 
@@ -179,19 +186,9 @@ func getUnionSetOfDirContents(left string, right string, ListOfPaths *[]string) 
 			}
 		}
 
-		if Arg_Files {
-			if info.IsDir() {
-				return nil
-			}
-		}
+		// note: --files/--folders are output filters, they are handled in selectEntries()
 
-		if Arg_Folders {
-			if info.IsDir() == false {
-				return nil
-			}
-		}
-
-		if Arg_Files || (len(Arg_Include) > 0) {
+		if len(Arg_Include) > 0 { // also add the parent folders of included paths
 			SplitPath := strings.SplitAfter(fpath, "/")
 			CombinedPath := ""
 			for i:=0; i < len(SplitPath); i++ {
@@ -207,32 +204,136 @@ func getUnionSetOfDirContents(left string, right string, ListOfPaths *[]string) 
 	}
 
 	Root = left
+	SetOfPaths = LeftSet
 	err := filepath.Walk(left, WalkerFunc)
 	if err != nil {
 		fmt.Println(err)
 	}
 	Root = right
+	SetOfPaths = RightSet
 	err = filepath.Walk(right, WalkerFunc)
 	if err != nil {
 		fmt.Println(err)
 	}
 
-	for p := range SetOfPaths {
-		*ListOfPaths = append(*ListOfPaths, p)
-	}
-	sort.Strings(*ListOfPaths)
+	*ListOfPaths = matchPaths(LeftSet, RightSet)
 
 }// >>>
 
-func getDirContentInformation(leftroot string, rightroot string, unionset *[]string, content *[]Entry) {// <<<
+// PathPair <<<
+// PathPair connects the left and right version of one entry.
+// Key   is the path used for sorting and building the tree (the left name wins).
+// Left  is the real relative path on the left side, "" if it does not exist there.
+// Right is the real relative path on the right side, "" if it does not exist there.
+type PathPair struct {
+	Key   string
+	Left  string
+	Right string
+}
+// >>>
+
+func childrenByParent(set map[string]struct{}) map[string][]string {// <<<
+// returns: real parent path -> sorted names of its children ("" is the root)
+// folder names keep their trailing "/", so a file and a folder with the same name never match
+	Result := make(map[string][]string)
+	for p := range set {
+		Parent := parentPath(p)
+		Result[Parent] = append(Result[Parent], p[len(Parent):])
+	}
+	for _, Names := range Result {
+		sort.Strings(Names)
+	}
+	return Result
+}// >>>
+
+func matchPaths(leftset map[string]struct{}, rightset map[string]struct{}) []PathPair {// <<<
+// matchPaths pairs the entries of both sides folder by folder, using the real names.
+// 1. names that are exactly the same are paired
+// 2. with --ignore-case, remaining names that only differ in casing are paired
+// 3. everything else is an orphan
+// Index 0 of the result is always the root.
+
+	LeftChildren  := childrenByParent(leftset)
+	RightChildren := childrenByParent(rightset)
+	Result        := []PathPair{ {Key: ".", Left: ".", Right: "."} }
+
+	var merge func(leftdir string, hasleft bool, rightdir string, hasright bool, keydir string)
+
+	merge = func(leftdir string, hasleft bool, rightdir string, hasright bool, keydir string) {
+		var LeftNames, RightNames []string
+		if hasleft  { LeftNames  = LeftChildren[leftdir]   }
+		if hasright { RightNames = RightChildren[rightdir] }
+
+		Partner   := make([]int, len(LeftNames)) // index into RightNames, -1 = orphan
+		RightUsed := make([]bool, len(RightNames))
+
+		// 1. exact matches
+		RightIndex := make(map[string]int)
+		for j, n := range RightNames {
+			RightIndex[n] = j
+		}
+		for i, n := range LeftNames {
+			Partner[i] = -1
+			if j, ok := RightIndex[n]; ok {
+				Partner[i]   = j
+				RightUsed[j] = true
+			}
+		}
+
+		// 2. case-insensitive matches among the remaining names
+		if Arg_IgnoreCase {
+			for i, n := range LeftNames {
+				if Partner[i] != -1 {
+					continue
+				}
+				for j, m := range RightNames {
+					if !RightUsed[j] && strings.EqualFold(n, m) {
+						Partner[i]   = j
+						RightUsed[j] = true
+						break
+					}
+				}
+			}
+		}
+
+		// 3. collect pairs and orphans, recurse into folders
+		for i, n := range LeftNames {
+			Pair := PathPair{Key: keydir + n, Left: leftdir + n}
+			if Partner[i] != -1 {
+				Pair.Right = rightdir + RightNames[Partner[i]]
+			}
+			Result = append(Result, Pair)
+			if isDir(n) {
+				merge(Pair.Left, true, Pair.Right, Pair.Right != "", Pair.Key)
+			}
+		}
+		for j, m := range RightNames {
+			if RightUsed[j] {
+				continue
+			}
+			Pair := PathPair{Key: keydir + m, Right: rightdir + m}
+			Result = append(Result, Pair)
+			if isDir(m) {
+				merge("", false, Pair.Right, true, Pair.Key)
+			}
+		}
+	}
+
+	merge("", true, "", true, "")
+
+	sort.Slice(Result[1:], func(a, b int) bool { return Result[a+1].Key < Result[b+1].Key })
+
+	return Result
+}// >>>
+
+func getDirContentInformation(leftroot string, rightroot string, unionset *[]PathPair, content *[]Entry) {// <<<
 
 	*content = append(*content, Entry{ Path: map[string]string{ "left":  leftroot, "right": rightroot } } )
 
 	for i:=1 ; i < len(*unionset) ; i++ {
 
-		LeftPath  := leftroot  + (*unionset)[i]
-		RightPath := rightroot + (*unionset)[i]
-		NormPath  := (*unionset)[i]
+		Pair      := (*unionset)[i]
+		NormPath  := Pair.Key
 		IsDotfile := false
 
 		Name := NameRegEx.FindString(NormPath)
@@ -240,8 +341,23 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]str
 			IsDotfile = true
 		}
 
-		LeftFileInfo , LErr := os.Stat(LeftPath)
-		RightFileInfo, RErr := os.Stat(RightPath)
+		// a side that has no real path does not exist, it is never looked up on disk
+		// (on case-insensitive file systems a lookup would find a file with different casing)
+		var LeftPath, RightPath   string = leftroot + NormPath, rightroot + NormPath
+		var LeftName, RightName   string = Name, Name
+		var LErr,     RErr        error  = os.ErrNotExist, os.ErrNotExist
+		var LeftFileInfo, RightFileInfo os.FileInfo
+
+		if Pair.Left != "" {
+			LeftPath = leftroot + Pair.Left
+			LeftName = NameRegEx.FindString(Pair.Left)
+			LeftFileInfo, LErr = os.Stat(LeftPath)
+		}
+		if Pair.Right != "" {
+			RightPath = rightroot + Pair.Right
+			RightName = NameRegEx.FindString(Pair.Right)
+			RightFileInfo, RErr = os.Stat(RightPath)
+		}
 
 		var IsDir          bool      = isDir(Name)
 
@@ -289,37 +405,29 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]str
 
 		if LeftIsMissing {
 			RightIsOrphan = true
-		} else {
-			if IsDir == false {
-				if LeftSize > RightSize {
-					LeftSizeState = Bigger
-				} else if LeftSize < RightSize {
-					LeftSizeState = Smaller
-				}
-
-				if LeftModTime.After(RightModTime) {
-					LeftTimeState = Newer
-				} else if LeftModTime.Before(RightModTime) {
-					LeftTimeState = Older
-				}
-			}
 		}
 
 		if RightIsMissing {
 			LeftIsOrphan = true
-		} else {
-			if IsDir == false {
-				if RightSize > LeftSize {
-					RightSizeState = Bigger
-				} else if RightSize < LeftSize {
-					RightSizeState = Smaller
-				}
+		}
 
-				if RightModTime.After(LeftModTime) {
-					RightTimeState = Newer
-				} else if RightModTime.Before(LeftModTime) {
-					RightTimeState = Older
-				}
+		// size and time can only be compared if the file exists on both sides,
+		// orphans keep SameSize/SameTime, they are never bigger/smaller/newer/older
+		if IsDir == false && !LeftIsMissing && !RightIsMissing {
+			if LeftSize > RightSize {
+				LeftSizeState  = Bigger
+				RightSizeState = Smaller
+			} else if LeftSize < RightSize {
+				LeftSizeState  = Smaller
+				RightSizeState = Bigger
+			}
+
+			if LeftModTime.After(RightModTime) {
+				LeftTimeState  = Newer
+				RightTimeState = Older
+			} else if LeftModTime.Before(RightModTime) {
+				LeftTimeState  = Older
+				RightTimeState = Newer
 			}
 		}
 
@@ -330,8 +438,10 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]str
 			IsDir     : IsDir,
 			IsDotfile : IsDotfile,
 			IsDiff    : (LeftChecksum != RightChecksum),
+			IsCaseDiff: (!LeftIsMissing && !RightIsMissing && LeftName != RightName),
 
 			Path     : map[string]string        { "left": LeftPath     , "right": RightPath      },
+			RealName : map[string]string        { "left": LeftName     , "right": RightName      },
 			Size     : map[string]int64         { "left": LeftSize     , "right": RightSize      },
 			ModTime  : map[string]time.Time     { "left": LeftModTime  , "right": RightModTime   },
 			Checksum : map[string]string        { "left": LeftChecksum , "right": RightChecksum  },
@@ -359,7 +469,11 @@ func decorateText(entry *Entry, side string) string {// <<<
 
 	} else {
 
-		if Arg_Size {
+		if (*entry).IsCaseDiff { // can be overruled by the comparison styles below
+			Style = StyleCase
+		}
+
+		if Arg_Size && (*entry).SizeDiff[side] != SameSize {
 			State := (*entry).SizeDiff[side]
 			Style = SizeStyles[State]
 
@@ -367,7 +481,7 @@ func decorateText(entry *Entry, side string) string {// <<<
 				Info = " (" + strconv.FormatInt(int64((*entry).Size[side]), 10) + " bytes)"
 			}
 
-		} else if Arg_Time {
+		} else if Arg_Time && (*entry).TimeDiff[side] != SameTime {
 			State := (*entry).TimeDiff[side]
 			Style = TimeStyles[State]
 
@@ -385,7 +499,7 @@ func decorateText(entry *Entry, side string) string {// <<<
 		}
 	}
 
-	return Style.Render((*entry).Name) + Info
+	return Style.Render((*entry).RealName[side]) + Info
 }// >>>
 
 func convertSliceToTree(content *[]Entry, side string) *tree.Tree { // <<<
@@ -401,6 +515,10 @@ func convertSliceToTree(content *[]Entry, side string) *tree.Tree { // <<<
 	for i := 1; i < len(*content); i++ {
 		
 		E := (*content)[i]
+
+		if !E.Visible { // decided by selectEntries(), parents of visible entries are always visible
+			continue
+		}
 
 		CurrentDepth = strings.Count(E.NormPath, "/") // count slashes
 		if E.IsDir {
@@ -421,126 +539,107 @@ func convertSliceToTree(content *[]Entry, side string) *tree.Tree { // <<<
 	return Result
 }// >>>
 
-func filterTrees(leftNode *tree.Node, rightNode *tree.Node) {// <<<
-// THIS FUNCTION WAS GENERATED USING AI BASED ON A PREVIOUS FUNCTION.
-// THE CODE SEEMS TO MAKE SENSE AND SEEMS TO WORK.
+func entryMatches(E *Entry) bool {// <<<
+// entryMatches decides if an entry should be shown because of its OWN properties.
+// It does not look at children. Folders can additionally become visible
+// because of their children, see selectEntries().
 
-// filterTrees recursively filters *both* trees simultaneously to keep them aligned.
-// It works "bottom-up" (post-order traversal).
-
-	// --- 1. Recurse First (Bottom-Up) ---
-	// We assume the trees have an identical structure, as they were built
-	// from the same slice. We must iterate them together.
-	if len(leftNode.GetChildren()) != len(rightNode.GetChildren()) {
-		// This should never happen if build logic is correct, but it's a safe check.
-		return
-	}
-
-	for i := 0; i < len(leftNode.GetChildren()); i++ {
-		// GetChild() is 1-based, so we use i+1
-		filterTrees(leftNode.GetChild(i+1), rightNode.GetChild(i+1))
-	}
-
-	// --- 2. Get Data & Handle Root ---
-	// Root nodes (the paths) are never hidden.
-	if leftNode.GetParent() == nil {
-		return
-	}
-
-	// Both nodes point to the *same* Entry struct,
-	// so we only need to get the data from one.
-	data, ok := leftNode.GetData().(*Entry)
-	if !ok {
-		// This shouldn't happen, but it's safe to skip if it does.
-		return
-	}
-	E := data // E for Entry
-
-	var shouldHide bool = false // A single decision for both nodes
-
-	// --- 3. Universal Filters (Orphans) ---
-	// This logic is unchanged, as it's already based on the combined Entry.
+	// --- orphan filters ---
 	if Arg_Orphans && (!E.IsOrphan["left"] && !E.IsOrphan["right"]) {
-		shouldHide = true
+		return false
 	} else if Arg_NoOrphans && (E.IsOrphan["left"] || E.IsOrphan["right"]) {
-		shouldHide = true
+		return false
 	} else if Arg_LeftOrphans && !E.IsOrphan["left"] {
-		// "Show only left orphans" -> hide if NOT a left orphan
-		shouldHide = true
+		return false
 	} else if Arg_RightOrphans && !E.IsOrphan["right"] {
-		// "Show only right orphans" -> hide if NOT a right orphan
-		shouldHide = true
+		return false
 	}
 
-	if Arg_LeftYounger && !(E.TimeDiff["left"] == Newer) {
-		shouldHide = true
-	} else if Arg_RightYounger && !(E.TimeDiff["right"] == Newer) {
-		shouldHide = true
+	// --- younger/bigger filters ---
+	if Arg_LeftYounger && E.TimeDiff["left"] != Newer {
+		return false
+	} else if Arg_RightYounger && E.TimeDiff["right"] != Newer {
+		return false
 	}
 
-	if Arg_LeftBigger && !(E.SizeDiff["left"] == Bigger) {
-		shouldHide = true
-	} else if Arg_RightBigger && !(E.SizeDiff["right"] == Bigger) {
-		shouldHide = true
+	if Arg_LeftBigger && E.SizeDiff["left"] != Bigger {
+		return false
+	} else if Arg_RightBigger && E.SizeDiff["right"] != Bigger {
+		return false
 	}
 
-	// --- 4. Type-Specific Filters ---
 	if E.IsDir {
-		// --- Directory-specific filters ---
-		if Arg_Files { // Hide all folders if -files is set
-			shouldHide = true
+		// --- folder filters ---
+		if Arg_Files {     // folders are only shown as parents of visible files
+			return false
 		}
-
-		// --- Hide Empty Dirs ---
-		// A directory is only hidden if it's considered empty on *both* sides.
-		// Since child nodes are already filtered, CountChildren(true) is accurate.
-		if !shouldHide && Arg_NoEmpty {
-			if leftNode.CountChildren(true) == 0 && rightNode.CountChildren(true) == 0 {
-				shouldHide = true
-			}
-		}
-
+		// note: --no-empty needs to know the children, it is handled in selectEntries()
 	} else {
-		// --- File-specific filters ---
-		if Arg_Folders { // Hide all files if -folders is set
-			shouldHide = true
+		// --- file filters ---
+		if Arg_Folders {
+			return false
 		}
 
-		// Only check diff/same if the file isn't already hidden
-		if !shouldHide {
-			// 1. Determine the "isSame" status based on the active comparison mode
-			var isSame bool = false // Default to "different"
+		var isSame bool
+		if E.IsOrphan["left"] || E.IsOrphan["right"] {
+			isSame = false // an orphan is always a difference, in every comparison mode
+		} else if Arg_Size {
+			isSame = (E.SizeDiff["left"] == SameSize && E.SizeDiff["right"] == SameSize)
+		} else if Arg_Time {
+			isSame = (E.TimeDiff["left"] == SameTime && E.TimeDiff["right"] == SameTime)
+		} else {
+			isSame = !E.IsDiff
+		}
 
-			if Arg_Size {
-				// It's "same" if BOTH sides show SameSize.
-				// (Note: For orphans, one side won't be SameSize, so this is safe)
-				isSame = (E.SizeDiff["left"] == SameSize && E.SizeDiff["right"] == SameSize)
-
-			} else if Arg_Time {
-				// It's "same" if BOTH sides show SameTime.
-				isSame = (E.TimeDiff["left"] == SameTime && E.TimeDiff["right"] == SameTime)
-
-			} else {
-				// Default to CRC32 comparison (or if no mode is selected)
-				// You can just use E.IsDiff here.
-				isSame = !E.IsDiff 
-			}
-
-			// 2. Apply the filter logic
-			if Arg_Diff && isSame {
-				// "Show only diff" -> hide if same
-				shouldHide = true
-			} else if Arg_Same && !isSame {
-				// "Show only same" -> hide if diff
-				shouldHide = true
-			}
+		if Arg_Diff && isSame {
+			return false
+		} else if Arg_Same && !isSame {
+			return false
 		}
 	}
 
-	// --- 5. Apply the Filter (Synchronized) ---
-	// Apply the *same* decision to both nodes.
-	leftNode.HideNode(shouldHide)
-	rightNode.HideNode(shouldHide)
+	return true
+}// >>>
+
+func parentPath(normpath string) string {// <<<
+// "sub/deep/size.txt" -> "sub/deep/", "sub/deep/" -> "sub/", "sub/" -> ""
+	Trimmed := strings.TrimSuffix(normpath, "/")
+	Index   := strings.LastIndex(Trimmed, "/")
+	if Index < 0 {
+		return ""
+	}
+	return Trimmed[:Index+1]
+}// >>>
+
+func selectEntries(contents *[]Entry) {// <<<
+// selectEntries is the ONLY place that decides what is shown. It sets Entry.Visible.
+// Rule: IsMatch: the entry matches the filters itself (entryMatches),
+//                with --no-empty a folder without visible children never matches.
+//       Visible: IsMatch, or a folder with at least one visible child.
+// The tree output uses Visible (parents are needed to draw the tree),
+// the plain output uses IsMatch (only the entries that were asked for).
+// The list is sorted, so children always come after their parent folder.
+// Walking it backwards means all children are decided before their parent.
+
+	var HasVisibleChild = make(map[string]bool) // key: NormPath of the parent folder
+
+	for i := len(*contents)-1; i >= 1; i-- {
+		E := &(*contents)[i]
+
+		if E.IsDir && Arg_NoEmpty && !HasVisibleChild[E.NormPath] {
+			E.IsMatch = false // empty (after filtering) folder
+		} else {
+			E.IsMatch = entryMatches(E)
+		}
+		E.Visible = E.IsMatch || (E.IsDir && HasVisibleChild[E.NormPath])
+
+		if E.Visible {
+			HasVisibleChild[parentPath(E.NormPath)] = true
+		}
+	}
+
+	(*contents)[0].IsMatch = true // root is always shown
+	(*contents)[0].Visible = true
 }// >>>
 
 // func resetTreeVisibility(node *tree.Node) {<<<
@@ -652,62 +751,12 @@ func printSideBySide(contents *[]Entry) {// <<<
 	RightTree.Node.SetText(StyleRoot.Render(RightRootDisplay))
 	// }
 
-	filterTrees(&LeftTree.Node, &RightTree.Node)
-
 	if Arg_Swap {
 		LeftTree, RightTree = RightTree, LeftTree
 	}
 
 	Output = lipgloss.JoinHorizontal(lipgloss.Top, strings.Join(LeftTree.RenderTree(), "\n"), strings.Join(RightTree.SetRenderOffset(RightSideOffset).RenderTree(), "\n"))
 	fmt.Println(Output)
-}// >>>
-
-func shouldHideEntry(E *Entry) bool {// <<<
-// THIS FUNCTION WAS GENERATED USING AI BASED ON THE FILTERTREES() FUNCTION.
-// THE CODE SEEMS TO MAKE SENSE AND SEEMS TO WORK.
-	// --- 1. Universal Filters (Orphans) ---
-	if Arg_Orphans && (!E.IsOrphan["left"] && !E.IsOrphan["right"]) {
-		return true
-	} else if Arg_NoOrphans && (E.IsOrphan["left"] || E.IsOrphan["right"]) {
-		return true
-	} else if Arg_LeftOrphans && !E.IsOrphan["left"] {
-		return true
-	} else if Arg_RightOrphans && !E.IsOrphan["right"] {
-		return true
-	}
-
-	// --- 2. Type-Specific Filters ---
-	if E.IsDir {
-		if Arg_Files {
-			return true
-		}
-		// Note: Arg_NoEmpty cannot be checked here easily for flat view 
-		// without knowing about children. For flat view, we might just 
-		// ignore --no-empty, or we'd need a pre-pass. 
-		// For now, let's assume it doesn't apply to flat view or we accept it won't work there yet.
-	} else {
-		if Arg_Folders {
-			return true
-		}
-
-		// --- 3. Diff/Same Logic ---
-		var isSame bool = false
-		if Arg_Size {
-			isSame = (E.SizeDiff["left"] == SameSize && E.SizeDiff["right"] == SameSize)
-		} else if Arg_Time {
-			isSame = (E.TimeDiff["left"] == SameTime && E.TimeDiff["right"] == SameTime)
-		} else {
-			isSame = !E.IsDiff
-		}
-
-		if Arg_Diff && isSame {
-			return true
-		} else if Arg_Same && !isSame {
-			return true
-		}
-	}
-
-	return false
 }// >>>
 
 func printPlain(contents *[]Entry, QuoteChar string) {// <<<
@@ -719,7 +768,7 @@ func printPlain(contents *[]Entry, QuoteChar string) {// <<<
 	}
 
 	for i:=1; i < len(*contents); i++ {
-      if !shouldHideEntry(&(*contents)[i]) {
+      if (*contents)[i].IsMatch { // folders shown only as parents are not printed
          fmt.Printf("%s%s%s %s%s%s\n", QuoteChar, (*contents)[i].Path[Left], QuoteChar, QuoteChar, (*contents)[i].Path[Right], QuoteChar)
       }
 	}

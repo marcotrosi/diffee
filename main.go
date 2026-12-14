@@ -30,6 +30,7 @@ var (
 	Arg_SingleQuotes bool
 	Arg_DoubleQuotes bool
 	Arg_All          bool
+	Arg_IgnoreCase   bool
 	Arg_Size         bool
 	Arg_Time         bool
 	Arg_CRC32        bool
@@ -83,7 +84,7 @@ func main() {
 	var RightDir              string
 	var XORDiffType           int = 0
 	var XOROrphanType         int = 0
-	var UnionSetOfDirContents []string
+	var UnionSetOfDirContents []PathPair
 	var DirContentInformation []Entry
 	// >>>
 
@@ -194,6 +195,10 @@ func main() {
 			getDirContentInformation(LeftDir, RightDir, &UnionSetOfDirContents, &DirContentInformation)
 			// >>>
 
+			// decide what is shown, used by all outputs <<<
+			selectEntries(&DirContentInformation)
+			// >>>
+
 			// print plain output <<<
 			if Arg_Plain {
 				if Arg_SingleQuotes {
@@ -255,6 +260,7 @@ func main() {
 	rootCmd.Flags().BoolVarP(&Arg_Size         , "size"         , "s", false , "compare file size")
 	rootCmd.Flags().BoolVarP(&Arg_Time         , "time"         , "t", false , "compare modification time")
 	rootCmd.Flags().BoolVarP(&Arg_CRC32        , "crc32"        , "c", false , "compare CRC32 checksum")
+	rootCmd.Flags().BoolVarP(&Arg_IgnoreCase   , "ignore-case"  , "k", false , "ignore casing of file and folder names, pairs that differ in casing only are highlighted")
 	// control display
 	rootCmd.Flags().BoolVarP(&Arg_Swap         , "swap"         , "x", false , "swap sides")
 	rootCmd.Flags().BoolVarP(&Arg_Info         , "info"         , "n", false , "print file diff info")

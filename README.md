@@ -48,7 +48,7 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 ## Options
 ### General
 
-| Option         | Description                                               |
+| Option         | Description                                               |
 |----------------|-----------------------------------------------------------|
 |`-h`/`--help`   | print help                                                |
 |`-v`/`--version`| print version                                             |
@@ -58,7 +58,7 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 
 ### Control Input
 
-| Option                         | Description                                |
+| Option                         | Description                                |
 |--------------------------------|--------------------------------------------|
 |`-a`/`--all`                    | don't ignore dotfiles                      |
 |`-D`/`--depth`                  | limit depth, 0 is no limit and the default |
@@ -67,7 +67,7 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 
 ### Control Output
 
-| Option               | Description                                      |
+| Option               | Description                                      |
 |----------------------|--------------------------------------------------|
 |`-d`/`--diff`         | show only files that differ                      |
 |`-m`/`--same`         | show only files that are the same                |
@@ -88,15 +88,16 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 
 ### Control Comparison
 
-| Option       | Description               |
-|--------------|---------------------------|
-|`-s`/`--size` | compare file size         |
-|`-t`/`--time` | compare modification time |
-|`-c`/`--crc32`| compare CRC32 checksum    |
+| Option              | Description               |
+|---------------------|---------------------------|
+|`-s`/`--size`        | compare file size         |
+|`-t`/`--time`        | compare modification time |
+|`-c`/`--crc32`       | compare CRC32 checksum    |
+|`-k`/`--ignore-case` | ignore casing of file and folder names</br>by default names are case-sensitive, so `file.txt` and `File.txt` are two orphans</br>with `-k` they are compared with each other and highlighted in orange |
 
 ### Control Display
 
-| Option                               | Description                                        |
+| Option                               | Description                                        |
 |--------------------------------------|----------------------------------------------------|
 |`-x`/`--swap`                         | swap sides                                         |
 |`-n`/`--info`                         | print file diff info                               |
@@ -121,8 +122,6 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 - config file and/or env vars for default flags and colors - only if user feedback demands it
 - second `--all` or `--All/-A` to also not skip .git folders?
 - `-I` like `--respect-vcs-ignore` (see fd / rg options)
-- ignore casing on Windows if ever supported, highlight orange if different
-- ignore casing `-i/-c`. (short option name already in use)
 - create diff report (html, pdf)
 - `--interactive/-i` interactive mode to bring it much closer to `Beyond Compare`.
     - has to use some kind of view/window in case the tree doesn't fit on its half side
