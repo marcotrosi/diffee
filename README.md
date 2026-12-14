@@ -85,6 +85,7 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 |`-Y`/`--right-younger`| show only younger/newer files right              |
 |`-b`/`--left-bigger`  | show only bigger files left                      |
 |`-B`/`--right-bigger` | show only bigger files right                     |
+|`-i`/`--interactive`  | interactive mode, browse both trees side by side</br>`j`/`k` move, `l`/`h` open/close folders, `L`/`H` open/close recursively, `+`/`-` open/close all, `n`/`N` next/previous difference, `g`/`G` top/bottom, `ctrl+d`/`ctrl+u` half page, `q` quit</br>filters and settings are toggled with the letters of their options (`<`/`>` for `-l`/`-r`, `i` for `-n`), `0` goes back to the start settings, `?` shows all keys</br>the status line shows the current settings as command line flags</br>content differences are colored by default, like with `-c`</br>all other filters and options work as well |
 |`-p`/`--plain`        | print in plain text format</br>use `--single-quotes`/`-q` or `--double-quotes`/`-Q` to wrap in quotes</br>useful in combination with _xargs_ |
 |`-q`/`--single-quotes`| wrap plain output in single quotes               |
 |`-Q`/`--double-quotes`| wrap plain output in double quotes               |
@@ -159,18 +160,16 @@ different casing is ignored. Use `-k` to count the casing as a difference, or `-
       (`C:/...`, `C:\...`), expect UTF-8 (PowerShell may write UTF-16)
     - note: tests matching and display with windows style paths, but not the real scan on windows; the scan currently uses
       `/` based path functions, real windows support needs a test run on windows (`GOOS=windows go build`)
-- `--interactive/-i` interactive mode to bring it much closer to `Beyond Compare`.
-    - has to use some kind of view/window in case the tree doesn't fit on its half side
-	- copy
-	- delete
-	- exclude
-	- orphans
-	- non-orphans
-	- open file diff view
-	- compare to
-	- set as root
-	- navigate tree
-	- open/close folders
-	- swap sides
-	- `--filediffcmd="icdiff {} {}"`  and/or config/env var
+- interactive mode `--interactive/-i`, to bring it much closer to `Beyond Compare`
+    - done: both trees side by side with one cursor, scrolling, open/close folders, vim-style keys
+    - done: `n`/`N` jump to next/previous difference and open the folders on the way, wraps around like a vim search
+      (vim uses `n`/`N` to repeat a search, so a later `/` search needs other keys)
+    - done: toggle filters and settings by key, status line with the current settings as flags, `L`/`H` and `+`/`-`
+      to open/close recursively/all, `?` help, `0` back to the start settings
+      (key mappings are a first draft, to be adjusted after using them)
+    - open file diff view: `DIFFEE_DIFFCMD="icdiff {} {}"` env var (later config file), else `vimdiff` if available
+    - actions with confirmation, then rescan the affected part: copy, delete
+    - compare to, set as root, exclude
+    - show `--info` in the cursor line
+    - content comparison runs before the screen opens, big projects need it in the background with progress
 

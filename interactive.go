@@ -15,13 +15,24 @@ import (
 
 // The interactive mode shows both trees side by side with one shared cursor line.
 // It works on the same []Entry as the static output: scanning, comparing and
-// selecting (selectEntries) happen before, the interactive mode only decides
-// which folders are open and what part of the tree fits on the screen.
+// selecting (selectEntries) happen before. Filters are toggled by setting the same
+// Arg_* variables as the command line options and running selectEntries again,
+// so the screen always shows what the static output would show with these flags.
 
 // types <<<
 type ivRow struct {
 	Index  int    // index into the contents slice
 	Prefix string // tree drawing characters in front of the name, e.g. "│   ├── "
+}
+
+// ivSettings holds everything that can be toggled by key, see captureSettings/applySettings
+type ivSettings struct {
+	Diff, Same, Files, Folders                       bool
+	HideEmptyFolders, IgnoreEmptyFiles, IgnoreEmptyFolders bool
+	Orphans, NoOrphans, LeftOrphans, RightOrphans    bool
+	LeftYounger, RightYounger, LeftBigger, RightBigger bool
+	Size, Time, Content                              bool
+	Swap, Info, Color                                bool
 }
 
 type ivModel struct {
@@ -34,15 +45,21 @@ type ivModel struct {
 	Offset   int           // index of the first row on screen
 	Width    int
 	Height   int
-	LeftSide  string // "left" or "right", swapped with --swap
-	RightSide string
+	TreePos  map[int]int   // entry index -> position in the fully opened tree (depth first), used by n/N
+	Targets  []int         // entry indices to jump to with n/N, in tree order, see isJumpTarget()
+	Message  string        // shown in the status line until the next key
+	ShowHelp bool          // the help screen is shown instead of the trees
+
+	Start          ivSettings // settings at the start, restored with the 0 key
+	ContentLevel   int        // file contents compared: 0 not yet, 1 differs or not, 2 also the position of the first difference
+	EmptyFoldersOK bool       // Entry.IsEmpty is known for folders (only read with --ignore-empty-folders)
 }
 // >>>
 
 // layout <<<
 const (
 	ivHeaderLines = 1 // root folder names
-	ivFooterLines = 1 // status line
+	ivFooterLines = 2 // flags line and status line
 	ivDivider     = " │ "
 )
 
@@ -50,26 +67,96 @@ var (
 	StyleCursor = lipgloss.NewStyle().Reverse(true)
 	StyleStatus = lipgloss.NewStyle().Reverse(true)
 )
+
+var ivHelpText = []string{
+	"navigation",
+	"  j / k         down / up",
+	"  l / h         open folder, go into open folder / close folder, go to parent",
+	"  L / H         open / close folder and everything below it",
+	"  + / -         open / close all folders",
+	"  g / G         top / bottom",
+	"  ctrl+d / u    half page down / up",
+	"  ctrl+f / b    page down / up",
+	"  n / N         next / previous difference",
+	"",
+	"filters (toggle, same letters as the command line options)",
+	"  d / m         only different / only same",
+	"  f / F         only files / only folders",
+	"  o / O         only orphans / no orphans",
+	"  < / >         only left / only right orphans          (-l / -r)",
+	"  y / Y         only younger left / right",
+	"  b / B         only bigger left / right",
+	"  e             hide folders that appear empty after filtering",
+	"  z / Z         ignore empty files / folders",
+	"  0             back to the settings at the start",
+	"",
+	"comparison and display",
+	"  c / s / t     compare content / size / time",
+	"  x             swap sides",
+	"  i             show info                                (-n)",
+	"  C             colors on / off",
+	"",
+	"  ?             close this help",
+	"  q             quit",
+}
 // >>>
+
+func captureSettings() ivSettings {// <<<
+	return ivSettings{
+		Diff: Arg_Diff, Same: Arg_Same, Files: Arg_Files, Folders: Arg_Folders,
+		HideEmptyFolders: Arg_HideEmptyFolders, IgnoreEmptyFiles: Arg_IgnoreEmptyFiles, IgnoreEmptyFolders: Arg_IgnoreEmptyFolders,
+		Orphans: Arg_Orphans, NoOrphans: Arg_NoOrphans, LeftOrphans: Arg_LeftOrphans, RightOrphans: Arg_RightOrphans,
+		LeftYounger: Arg_LeftYounger, RightYounger: Arg_RightYounger, LeftBigger: Arg_LeftBigger, RightBigger: Arg_RightBigger,
+		Size: Arg_Size, Time: Arg_Time, Content: Arg_Content,
+		Swap: Arg_Swap, Info: Arg_Info, Color: ColorOn,
+	}
+}// >>>
+
+func applySettings(s ivSettings) {// <<<
+	Arg_Diff, Arg_Same, Arg_Files, Arg_Folders = s.Diff, s.Same, s.Files, s.Folders
+	Arg_HideEmptyFolders, Arg_IgnoreEmptyFiles, Arg_IgnoreEmptyFolders = s.HideEmptyFolders, s.IgnoreEmptyFiles, s.IgnoreEmptyFolders
+	Arg_Orphans, Arg_NoOrphans, Arg_LeftOrphans, Arg_RightOrphans = s.Orphans, s.NoOrphans, s.LeftOrphans, s.RightOrphans
+	Arg_LeftYounger, Arg_RightYounger, Arg_LeftBigger, Arg_RightBigger = s.LeftYounger, s.RightYounger, s.LeftBigger, s.RightBigger
+	Arg_Size, Arg_Time, Arg_Content = s.Size, s.Time, s.Content
+	Arg_Swap, Arg_Info = s.Swap, s.Info
+	if s.Color {
+		setColor()
+	} else {
+		setNoColor()
+	}
+}// >>>
 
 func newIvModel(contents *[]Entry) *ivModel {// <<<
 	m := &ivModel{
-		Contents:  contents,
-		Children:  make(map[int][]int),
-		Parent:    make(map[int]int),
-		Expanded:  make(map[int]bool), // all folders closed at the start
-		LeftSide:  "left",
-		RightSide: "right",
+		Contents:       contents,
+		Expanded:       make(map[int]bool), // all folders closed at the start
+		Start:          captureSettings(),
+		EmptyFoldersOK: Arg_IgnoreEmptyFolders,
 	}
 
-	if Arg_Swap {
-		m.LeftSide, m.RightSide = m.RightSide, m.LeftSide
+	// what getDirContentInformation already compared, see needContentCompare/showContentDiff
+	if !Arg_Size && !Arg_Time {
+		m.ContentLevel = 1
+		if Arg_Info {
+			m.ContentLevel = 2
+		}
 	}
+
+	m.buildTree()
+	m.findTargets()
+	m.buildRows()
+	return m
+}// >>>
+
+func (m *ivModel) buildTree() {// <<<
+// parent/children relations of the visible entries
+	m.Children = make(map[int][]int)
+	m.Parent   = make(map[int]int)
 
 	// the contents are sorted, so a parent folder is always found before its children
 	IndexOf := map[string]int{"": 0}
-	for i := 1; i < len(*contents); i++ {
-		E := &(*contents)[i]
+	for i := 1; i < len(*m.Contents); i++ {
+		E := &(*m.Contents)[i]
 		IndexOf[E.NormPath] = i
 		if !E.Visible {
 			continue
@@ -78,14 +165,158 @@ func newIvModel(contents *[]Entry) *ivModel {// <<<
 		m.Parent[i] = P
 		m.Children[P] = append(m.Children[P], i)
 	}
+}// >>>
 
+func (m *ivModel) loadMissingData() {// <<<
+// loads data that a toggled setting needs but that was not loaded at the start
+	if !Arg_Size && !Arg_Time { // content mode
+		Need := 1
+		if Arg_Info {
+			Need = 2
+		}
+		if m.ContentLevel < Need {
+			for i := 1; i < len(*m.Contents); i++ {
+				E := &(*m.Contents)[i]
+				if E.IsDir || E.IsMissing["left"] || E.IsMissing["right"] {
+					continue
+				}
+				E.IsDiff, E.DiffOffset = compareFiles(E.Path["left"], E.Path["right"], E.Size["left"], E.Size["right"], Need == 2)
+			}
+			m.ContentLevel = Need
+		}
+	}
+
+	if Arg_IgnoreEmptyFolders && !m.EmptyFoldersOK {
+		for i := 1; i < len(*m.Contents); i++ {
+			E := &(*m.Contents)[i]
+			if E.IsDir {
+				E.IsEmpty = (E.IsMissing["left"]  || isEmptyFolder(E.Path["left"])) &&
+				            (E.IsMissing["right"] || isEmptyFolder(E.Path["right"]))
+			}
+		}
+		m.EmptyFoldersOK = true
+	}
+}// >>>
+
+func (m *ivModel) refresh() {// <<<
+// after a setting changed: select again and rebuild everything that depends on it
+	m.loadMissingData()
+	selectEntries(m.Contents)
+	m.buildTree()
+	m.findTargets()
 	m.buildRows()
-	return m
+}// >>>
+
+func toggle(setting *bool, others ...*bool) {// <<<
+// flips a setting, switching it on turns the settings off that can not be combined with it
+	*setting = !*setting
+	if *setting {
+		for _, o := range others {
+			*o = false
+		}
+	}
+}// >>>
+
+func isJumpTarget(E *Entry) bool {// <<<
+// an entry n/N jumps to: a file that differs (content, size or time, orphan, casing with -k),
+// or a folder that differs by itself (orphan, casing with -k). Folders that only differ
+// because of their contents are not targets, the differing entries inside are.
+	if !E.IsDir {
+		return E.Differs
+	}
+	return E.IsOrphan["left"] || E.IsOrphan["right"] || (Arg_CaseSensitive && E.IsCaseDiff)
+}// >>>
+
+func (m *ivModel) findTargets() {// <<<
+// walks the fully opened tree once and collects the jump targets in display order.
+// The contents of an orphan folder are not visited, the folder itself is the target.
+	m.TreePos = make(map[int]int)
+	m.Targets = m.Targets[:0]
+
+	var walk func(idx int)
+	walk = func(idx int) {
+		for _, c := range m.Children[idx] {
+			m.TreePos[c] = len(m.TreePos)
+			E := &(*m.Contents)[c]
+			if isJumpTarget(E) {
+				m.Targets = append(m.Targets, c)
+			}
+			if !(E.IsDir && (E.IsOrphan["left"] || E.IsOrphan["right"])) {
+				walk(c)
+			}
+		}
+	}
+	walk(0)
+}// >>>
+
+func (m *ivModel) moveCursorTo(idx int) {// <<<
+	for r, row := range m.Rows {
+		if row.Index == idx {
+			m.Cursor = r
+			return
+		}
+	}
+}// >>>
+
+func (m *ivModel) jumpTo(idx int) {// <<<
+// opens all parent folders of the entry and moves the cursor onto it
+	for P := m.Parent[idx]; P != 0; P = m.Parent[P] {
+		m.Expanded[P] = true
+	}
+	m.buildRows()
+	m.moveCursorTo(idx)
+}// >>>
+
+func (m *ivModel) jumpDiff(forward bool) {// <<<
+// n/N: jumps to the next/previous difference, wraps around at the end like a vim search.
+// Entries inside an orphan folder are not in TreePos, they jump relative to the orphan folder.
+	if len(m.Targets) == 0 {
+		m.Message = "no differences"
+		return
+	}
+
+	Current := m.Rows[m.Cursor].Index
+	Pos, Known := m.TreePos[Current]
+	for !Known { // inside an orphan folder: use the position of the orphan folder
+		Current = m.Parent[Current]
+		Pos, Known = m.TreePos[Current]
+	}
+
+	if forward {
+		for _, t := range m.Targets {
+			if m.TreePos[t] > Pos {
+				m.jumpTo(t)
+				return
+			}
+		}
+		m.jumpTo(m.Targets[0])
+		m.Message = "continued at top"
+	} else {
+		for i := len(m.Targets) - 1; i >= 0; i-- {
+			if m.TreePos[m.Targets[i]] < Pos {
+				m.jumpTo(m.Targets[i])
+				return
+			}
+		}
+		m.jumpTo(m.Targets[len(m.Targets)-1])
+		m.Message = "continued at bottom"
+	}
+}// >>>
+
+func (m *ivModel) setExpandedRecursive(idx int, open bool) {// <<<
+// opens/closes the folder and all folders below it
+	if m.hasChildren(idx) {
+		m.Expanded[idx] = open
+	}
+	for _, c := range m.Children[idx] {
+		m.setExpandedRecursive(c, open)
+	}
 }// >>>
 
 func (m *ivModel) buildRows() {// <<<
 // buildRows flattens the tree into lines, only descending into open folders.
-// The cursor stays on the same entry if it is still visible.
+// The cursor stays on the same entry if it is still visible, otherwise it goes to
+// the nearest entry above it (the contents are sorted in display order).
 
 	var CursorEntry int = -1
 	if m.Cursor < len(m.Rows) {
@@ -112,10 +343,10 @@ func (m *ivModel) buildRows() {// <<<
 
 	m.Cursor = 0
 	for r, row := range m.Rows {
-		if row.Index == CursorEntry {
-			m.Cursor = r
+		if row.Index > CursorEntry {
 			break
 		}
+		m.Cursor = r // the last row up to the old entry
 	}
 	m.clampCursor()
 }// >>>
@@ -167,19 +398,31 @@ func (m *ivModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {// <<<
 		m.clampCursor()
 
 	case tea.KeyPressMsg:
+		m.Message = ""
+		Key := msg.String()
+
+		if Key == "q" || Key == "ctrl+c" {
+			return m, tea.Quit
+		}
+		if m.ShowHelp { // any key closes the help
+			m.ShowHelp = false
+			return m, nil
+		}
+		if Key == "?" {
+			m.ShowHelp = true
+			return m, nil
+		}
+		if m.handleSettingKey(Key) {
+			return m, nil
+		}
 		if len(m.Rows) == 0 {
-			if msg.String() == "q" || msg.String() == "ctrl+c" {
-				return m, tea.Quit
-			}
 			return m, nil
 		}
 
 		Half := max(m.treeHeight()/2, 1)
 		Current := m.Rows[m.Cursor].Index
 
-		switch msg.String() {
-		case "q", "ctrl+c":
-			return m, tea.Quit
+		switch Key {
 		case "j", "down":
 			m.Cursor++
 		case "k", "up":
@@ -196,6 +439,10 @@ func (m *ivModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {// <<<
 			m.Cursor += m.treeHeight()
 		case "ctrl+b", "pgup":
 			m.Cursor -= m.treeHeight()
+		case "n":
+			m.jumpDiff(true)
+		case "N":
+			m.jumpDiff(false)
 		case "l", "right", "enter": // open a folder, or go to the first child of an open folder
 			if m.hasChildren(Current) {
 				if !m.Expanded[Current] {
@@ -210,18 +457,129 @@ func (m *ivModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {// <<<
 				m.Expanded[Current] = false
 				m.buildRows()
 			} else if P := m.Parent[Current]; P != 0 {
-				for r, row := range m.Rows {
-					if row.Index == P {
-						m.Cursor = r
-						break
-					}
-				}
+				m.moveCursorTo(P)
 			}
+		case "L": // open the folder and everything below it
+			m.setExpandedRecursive(Current, true)
+			m.buildRows()
+		case "H": // close the folder and everything below it, on a file: the parent folder
+			Target := Current
+			if !m.hasChildren(Current) && m.Parent[Current] != 0 {
+				Target = m.Parent[Current]
+			}
+			m.setExpandedRecursive(Target, false)
+			m.buildRows()
+			m.moveCursorTo(Target)
+		case "+":
+			m.setExpandedRecursive(0, true)
+			m.buildRows()
+		case "-":
+			m.setExpandedRecursive(0, false)
+			m.buildRows()
 		}
 		m.clampCursor()
 	}
 
 	return m, nil
+}// >>>
+
+func (m *ivModel) handleSettingKey(key string) bool {// <<<
+// toggles a setting, returns false if the key is not a setting key
+	switch key {
+	case "d": toggle(&Arg_Diff, &Arg_Same)
+	case "m": toggle(&Arg_Same, &Arg_Diff)
+	case "f": toggle(&Arg_Files, &Arg_Folders)
+	case "F": toggle(&Arg_Folders, &Arg_Files)
+	case "o": toggle(&Arg_Orphans,      &Arg_NoOrphans, &Arg_LeftOrphans, &Arg_RightOrphans)
+	case "O": toggle(&Arg_NoOrphans,    &Arg_Orphans,   &Arg_LeftOrphans, &Arg_RightOrphans)
+	case "<": toggle(&Arg_LeftOrphans,  &Arg_Orphans,   &Arg_NoOrphans,   &Arg_RightOrphans)
+	case ">": toggle(&Arg_RightOrphans, &Arg_Orphans,   &Arg_NoOrphans,   &Arg_LeftOrphans)
+	case "y": toggle(&Arg_LeftYounger,  &Arg_RightYounger)
+	case "Y": toggle(&Arg_RightYounger, &Arg_LeftYounger)
+	case "b": toggle(&Arg_LeftBigger,   &Arg_RightBigger)
+	case "B": toggle(&Arg_RightBigger,  &Arg_LeftBigger)
+	case "e": toggle(&Arg_HideEmptyFolders)
+	case "z": toggle(&Arg_IgnoreEmptyFiles)
+	case "Z": toggle(&Arg_IgnoreEmptyFolders)
+	case "c": Arg_Content, Arg_Size, Arg_Time = true, false, false
+	case "s": Arg_Content, Arg_Size, Arg_Time = false, true, false
+	case "t": Arg_Content, Arg_Size, Arg_Time = false, false, true
+	case "x": toggle(&Arg_Swap)
+	case "i": toggle(&Arg_Info)
+	case "C":
+		if ColorOn {
+			setNoColor()
+		} else {
+			setColor()
+		}
+	case "0":
+		applySettings(m.Start)
+		m.Message = "back to the settings at the start"
+	default:
+		return false
+	}
+	m.refresh()
+	return true
+}// >>>
+
+func (m *ivModel) currentFlags() string {// <<<
+// the current settings as command line flags, so they can be reused e.g. with -p
+	var F []string
+	add := func(on bool, flag string) {
+		if on {
+			F = append(F, flag)
+		}
+	}
+	// input, not toggleable
+	add(Arg_All && !Arg_AllWithGit, "-a")
+	add(Arg_AllWithGit, "-A")
+	add(Arg_Depth != 0, fmt.Sprintf("-D %d", Arg_Depth))
+	for _, r := range Arg_Include {
+		F = append(F, fmt.Sprintf("-I '%s'", r.String()))
+	}
+	for _, r := range Arg_Exclude {
+		F = append(F, fmt.Sprintf("-E '%s'", r.String()))
+	}
+	add(Arg_CaseSensitive, "-k")
+	add(Arg_StrictCase, "-K")
+	// comparison
+	add(Arg_Size, "-s")
+	add(Arg_Time, "-t")
+	add(Arg_Content, "-c")
+	// filters
+	add(Arg_Diff, "-d")
+	add(Arg_Same, "-m")
+	add(Arg_Files, "-f")
+	add(Arg_Folders, "-F")
+	add(Arg_Orphans, "-o")
+	add(Arg_NoOrphans, "-O")
+	add(Arg_LeftOrphans, "-l")
+	add(Arg_RightOrphans, "-r")
+	add(Arg_LeftYounger, "-y")
+	add(Arg_RightYounger, "-Y")
+	add(Arg_LeftBigger, "-b")
+	add(Arg_RightBigger, "-B")
+	add(Arg_HideEmptyFolders, "-e")
+	add(Arg_IgnoreEmptyFiles, "-z")
+	add(Arg_IgnoreEmptyFolders, "-Z")
+	// display
+	add(Arg_Swap, "-x")
+	add(Arg_Info, "-n")
+	add(!ColorOn, "-C")
+	if len(F) == 0 {
+		return "none"
+	}
+	return strings.Join(F, " ")
+}// >>>
+
+func compareModeName() string {// <<<
+	if Arg_Size {
+		return "size"
+	}
+	if Arg_Time {
+		return "time"
+	}
+	return "content"
 }// >>>
 
 func (m *ivModel) columnWidths() (int, int) {// <<<
@@ -277,6 +635,11 @@ func (m *ivModel) View() tea.View {// <<<
 	LW, RW := m.columnWidths()
 	var Lines []string
 
+	LeftSide, RightSide := "left", "right"
+	if Arg_Swap {
+		LeftSide, RightSide = RightSide, LeftSide
+	}
+
 	// header: root folder names
 	LeftTitle, RightTitle := rootDisplayNames(m.Contents)
 	if Arg_Swap {
@@ -286,23 +649,44 @@ func (m *ivModel) View() tea.View {// <<<
 	_, RightTitle = shortenPath("", RightTitle, RW)
 	Lines = append(Lines, fitWidth(StyleRoot.Render(LeftTitle), LW)+ivDivider+fitWidth(StyleRoot.Render(RightTitle), RW))
 
-	// tree
+	// tree, or the help
 	H := m.treeHeight()
-	for r := m.Offset; r < m.Offset+H; r++ {
-		if r >= len(m.Rows) {
-			Lines = append(Lines, fitWidth("", LW)+ivDivider+fitWidth("", RW))
-			continue
+	if m.ShowHelp {
+		for r := 0; r < H; r++ {
+			Line := ""
+			if r < len(ivHelpText) {
+				Line = "  " + ivHelpText[r]
+			}
+			Lines = append(Lines, fitWidth(Line, m.Width))
 		}
-		Selected := (r == m.Cursor)
-		Lines = append(Lines, m.renderCell(m.Rows[r], m.LeftSide, Selected, LW)+ivDivider+m.renderCell(m.Rows[r], m.RightSide, Selected, RW))
+	} else {
+		for r := m.Offset; r < m.Offset+H; r++ {
+			if r >= len(m.Rows) {
+				Lines = append(Lines, fitWidth("", LW)+ivDivider+fitWidth("", RW))
+				continue
+			}
+			Selected := (r == m.Cursor)
+			Lines = append(Lines, m.renderCell(m.Rows[r], LeftSide, Selected, LW)+ivDivider+m.renderCell(m.Rows[r], RightSide, Selected, RW))
+		}
 	}
 
-	// status line
+	// flags line: current settings
+	Compare := "compare: " + compareModeName() + " "
+	Flags   := " flags: " + m.currentFlags()
+	Flags    = fitWidth(Flags, max(m.Width-ansi.StringWidth(Compare), 0))
+	Lines = append(Lines, fitWidth(Flags+Compare, m.Width))
+
+	// status line: position, hints or message
 	Position := "0/0"
 	if len(m.Rows) > 0 {
 		Position = fmt.Sprintf("%d/%d", m.Cursor+1, len(m.Rows))
 	}
-	Status := fmt.Sprintf(" %s   j/k move   l/h open/close   g/G top/bottom   ctrl+d/u half page   q quit", Position)
+	Status := fmt.Sprintf(" %s   n/N next/prev diff   ? help   q quit", Position)
+	if m.ShowHelp {
+		Status = " any key closes the help"
+	} else if m.Message != "" {
+		Status = fmt.Sprintf(" %s   %s", Position, m.Message)
+	}
 	Lines = append(Lines, StyleStatus.Render(fitWidth(Status, m.Width)))
 
 	View := tea.NewView(strings.Join(Lines, "\n"))

@@ -73,6 +73,26 @@ func (self Entry) String() string {
 // Variables <<<
 var (
 	NameRegEx *regexp.Regexp = regexp.MustCompile("[^/]+/?$")
+	// colors, set by setColor() / setNoColor()
+	StyleRoot, StyleMissing, StyleOrphan lipgloss.Style
+	StyleBigger, StyleSmaller            lipgloss.Style
+	StyleNewer, StyleOlder               lipgloss.Style
+	StyleDiff, StyleCase                 lipgloss.Style
+	ColorOn                              bool
+
+	RightSideOffset int = 10
+)
+// >>>
+
+func printError(msg string) {// <<<
+	fmt.Fprintln(os.Stderr, "diffee error: " + msg)
+}// >>>
+
+func init() {// <<<
+	setColor()
+}// >>>
+
+func setColor() {// <<<
 	StyleRoot    = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
 	StyleMissing = lipgloss.NewStyle().Foreground(lipgloss.Color("4"))
 	StyleOrphan  = lipgloss.NewStyle().Foreground(lipgloss.Color("12"))
@@ -82,25 +102,24 @@ var (
 	StyleOlder   = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 	StyleDiff    = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
 	StyleCase    = lipgloss.NewStyle().Foreground(lipgloss.Color("208"))
+	ColorOn      = true
+}// >>>
 
-	SizeStyles = map[SizeDiffState]lipgloss.Style{
-		SameSize: lipgloss.NewStyle(),
-		Bigger:   StyleBigger,
-		Smaller:  StyleSmaller,
+func sizeStyle(state SizeDiffState) lipgloss.Style {// <<<
+// a function instead of a map, so that it always uses the current colors (see setNoColor)
+	switch state {
+	case Bigger:  return StyleBigger
+	case Smaller: return StyleSmaller
 	}
+	return lipgloss.NewStyle()
+}// >>>
 
-	TimeStyles = map[TimeDiffState]lipgloss.Style{
-		SameTime: lipgloss.NewStyle(),
-		Newer:    StyleNewer,
-		Older:    StyleOlder,
+func timeStyle(state TimeDiffState) lipgloss.Style {// <<<
+	switch state {
+	case Newer: return StyleNewer
+	case Older: return StyleOlder
 	}
-
-	RightSideOffset int = 10
-)
-// >>>
-
-func printError(msg string) {// <<<
-	fmt.Fprintln(os.Stderr, "diffee error: " + msg)
+	return lipgloss.NewStyle()
 }// >>>
 
 func setNoColor() {// <<<
@@ -113,6 +132,7 @@ func setNoColor() {// <<<
 	StyleOlder   = lipgloss.NewStyle()
 	StyleDiff    = lipgloss.NewStyle()
 	StyleCase    = lipgloss.NewStyle()
+	ColorOn      = false
 }// >>>
 
 func isDir(dirpath string) bool {// <<<
@@ -127,13 +147,19 @@ func isDirectory(dirpath string) bool {// <<<
 	return fileInfo.IsDir()
 }// >>>
 
+func showContentDiff() bool {// <<<
+// content differences are colored (and shown with --info) with -c,
+// and in interactive mode by default, unless -s or -t is the comparison mode
+	return Arg_Content || (Arg_Interactive && !Arg_Size && !Arg_Time)
+}// >>>
+
 func needContentCompare() bool {// <<<
 // file contents are only read if the result is used:
 // in content mode (-c or no -s/-t) for -d/-m filtering, or for the -c colors and info
 	if Arg_Size || Arg_Time {
 		return false
 	}
-	return Arg_Diff || Arg_Same || Arg_Content
+	return Arg_Diff || Arg_Same || Arg_Content || Arg_Interactive // interactive: needed to jump to differences
 }// >>>
 
 func compareFiles(leftpath string, rightpath string, leftsize int64, rightsize int64, needoffset bool) (bool, int64) {// <<<
@@ -523,7 +549,7 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]Pat
 		var IsDiff     bool  = false
 		var DiffOffset int64 = 0
 		if IsDir == false && !LeftIsMissing && !RightIsMissing && needContentCompare() {
-			IsDiff, DiffOffset = compareFiles(LeftPath, RightPath, LeftSize, RightSize, Arg_Content && Arg_Info)
+			IsDiff, DiffOffset = compareFiles(LeftPath, RightPath, LeftSize, RightSize, showContentDiff() && Arg_Info)
 		}
 
 		// empty on disk, a missing side counts as empty
@@ -582,7 +608,7 @@ func decorateText(entry *Entry, side string) string {// <<<
 
 		if Arg_Size && (*entry).SizeDiff[side] != SameSize {
 			State := (*entry).SizeDiff[side]
-			Style = SizeStyles[State]
+			Style = sizeStyle(State)
 
 			if Arg_Info && State != SameSize {
 				Info = " (" + strconv.FormatInt(int64((*entry).Size[side]), 10) + " bytes)"
@@ -590,13 +616,13 @@ func decorateText(entry *Entry, side string) string {// <<<
 
 		} else if Arg_Time && (*entry).TimeDiff[side] != SameTime {
 			State := (*entry).TimeDiff[side]
-			Style = TimeStyles[State]
+			Style = timeStyle(State)
 
 			if Arg_Info && State != SameTime {
 				Info = " (" + (*entry).ModTime[side].Format(time.RFC3339) + ")"
 			}
 
-		} else if Arg_Content {
+		} else if showContentDiff() {
 			if (*entry).IsDiff {
 				Style = StyleDiff
 				if Arg_Info && (*entry).DiffOffset > 0 {
