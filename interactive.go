@@ -2,8 +2,10 @@ package main
 
 // imports <<<
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 
 	"golang.org/x/term"
@@ -23,6 +25,12 @@ import (
 type ivRow struct {
 	Index  int    // index into the contents slice
 	Prefix string // tree drawing characters in front of the name, e.g. "│   ├── "
+}
+
+// ivDiffDoneMsg is sent when the external diff tool has finished
+type ivDiffDoneMsg struct {
+	Index int   // entry that was opened
+	Err   error // error of the command, nil if it exited with 0
 }
 
 // ivSettings holds everything that can be toggled by key, see captureSettings/applySettings
@@ -78,6 +86,8 @@ var ivHelpText = []string{
 	"  ctrl+d / u    half page down / up",
 	"  ctrl+f / b    page down / up",
 	"  n / N         next / previous difference",
+	"  enter         open the file pair in the diff tool, DIFFEE_DIFFCMD, default: vimdiff {left} {right}",
+	"  r             rescan both folders",
 	"",
 	"filters (toggle, same letters as the command line options)",
 	"  d / m         only different / only same",
@@ -397,6 +407,17 @@ func (m *ivModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {// <<<
 		m.Width, m.Height = msg.Width, msg.Height
 		m.clampCursor()
 
+	case ivDiffDoneMsg:
+		m.rereadEntry(msg.Index) // the file may have been changed or created in the diff tool
+		var ExitErr *exec.ExitError
+		if errors.As(msg.Err, &ExitErr) {
+			if ExitErr.ExitCode() > 1 { // 1 usually means "files differ" for diff tools
+				m.Message = fmt.Sprintf("diff tool exited with code %d", ExitErr.ExitCode())
+			}
+		} else if msg.Err != nil {
+			m.Message = fmt.Sprintf("diff tool failed: %v", msg.Err)
+		}
+
 	case tea.KeyPressMsg:
 		m.Message = ""
 		Key := msg.String()
@@ -443,7 +464,14 @@ func (m *ivModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {// <<<
 			m.jumpDiff(true)
 		case "N":
 			m.jumpDiff(false)
-		case "l", "right", "enter": // open a folder, or go to the first child of an open folder
+		case "enter": // open the file pair in the diff tool, nothing on folders for now
+			if !(*m.Contents)[Current].IsDir {
+				return m, m.openDiff(Current)
+			}
+		case "r":
+			m.rescan()
+			m.Message = "rescanned"
+		case "l", "right": // open a folder, or go to the first child of an open folder
 			if m.hasChildren(Current) {
 				if !m.Expanded[Current] {
 					m.Expanded[Current] = true
@@ -681,7 +709,7 @@ func (m *ivModel) View() tea.View {// <<<
 	if len(m.Rows) > 0 {
 		Position = fmt.Sprintf("%d/%d", m.Cursor+1, len(m.Rows))
 	}
-	Status := fmt.Sprintf(" %s   n/N next/prev diff   ? help   q quit", Position)
+	Status := fmt.Sprintf(" %s   n/N next/prev diff   enter diff tool   r rescan   ? help   q quit", Position)
 	if m.ShowHelp {
 		Status = " any key closes the help"
 	} else if m.Message != "" {
@@ -692,6 +720,115 @@ func (m *ivModel) View() tea.View {// <<<
 	View := tea.NewView(strings.Join(Lines, "\n"))
 	View.AltScreen = true // own screen, the terminal content is restored on exit
 	return View
+}// >>>
+
+func diffCommand() (string, bool) {// <<<
+// the configured diff tool command, or vimdiff if it is installed
+	if Cmd := os.Getenv("DIFFEE_DIFFCMD"); Cmd != "" {
+		return Cmd, true
+	}
+	if _, Err := exec.LookPath("vimdiff"); Err == nil {
+		return "vimdiff {left} {right}", true
+	}
+	return "", false
+}// >>>
+
+func shellQuote(s string) string {// <<<
+// quotes a path for sh: 'it'\''s' -> it's
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}// >>>
+
+func (m *ivModel) diffCommandLine(idx int) (string, bool) {// <<<
+// the shell command for the entry: {left}/{right} are the paths as shown on screen (swap
+// is respected), for a missing side the path where the file would be, so it can be created
+	Cmd, Found := diffCommand()
+	if !Found {
+		return "", false
+	}
+	E := &(*m.Contents)[idx]
+	LeftSide, RightSide := "left", "right"
+	if Arg_Swap {
+		LeftSide, RightSide = RightSide, LeftSide
+	}
+	// one pass, so a path containing "{right}" is not replaced again
+	return strings.NewReplacer("{left}", shellQuote(E.Path[LeftSide]), "{right}", shellQuote(E.Path[RightSide])).Replace(Cmd), true
+}// >>>
+
+func (m *ivModel) openDiff(idx int) tea.Cmd {// <<<
+	Line, Found := m.diffCommandLine(idx)
+	if !Found {
+		m.Message = `no diff tool found, set DIFFEE_DIFFCMD, e.g. "icdiff {left} {right} | less -R"`
+		return nil
+	}
+	return tea.ExecProcess(exec.Command("sh", "-c", Line), func(err error) tea.Msg {
+		return ivDiffDoneMsg{Index: idx, Err: err}
+	})
+}// >>>
+
+func (m *ivModel) rereadEntry(idx int) {// <<<
+// reads one file pair again after the diff tool, a missing file may exist now
+	E    := &(*m.Contents)[idx]
+	Root := (*m.Contents)[0].Path
+	Pair := PathPair{Key: E.NormPath}
+	relative := func(side string) string {
+		if _, Err := os.Stat(E.Path[side]); Err != nil {
+			return ""
+		}
+		return strings.TrimPrefix(E.Path[side], Root[side])
+	}
+	Pair.Left, Pair.Right = relative("left"), relative("right")
+	*E = makeEntry(Root["left"], Root["right"], Pair)
+	m.refresh()
+}// >>>
+
+func (m *ivModel) rescan() {// <<<
+// scans both folders again, open folders stay open and the cursor stays on its entry
+// (or the nearest entry above it, if it is gone)
+	Root := (*m.Contents)[0].Path
+
+	OpenPaths := make(map[string]bool)
+	for idx, Open := range m.Expanded {
+		if Open {
+			OpenPaths[(*m.Contents)[idx].NormPath] = true
+		}
+	}
+	CursorPath := ""
+	if len(m.Rows) > 0 {
+		CursorPath = (*m.Contents)[m.Rows[m.Cursor].Index].NormPath
+	}
+
+	var Paths   []PathPair
+	var Entries []Entry
+	getUnionSetOfDirContents(Root["left"], Root["right"], &Paths)
+	getDirContentInformation(Root["left"], Root["right"], &Paths, &Entries)
+	*m.Contents = Entries
+
+	// what getDirContentInformation loaded with the current settings
+	m.ContentLevel = 0
+	if !Arg_Size && !Arg_Time {
+		m.ContentLevel = 1
+		if Arg_Info {
+			m.ContentLevel = 2
+		}
+	}
+	m.EmptyFoldersOK = Arg_IgnoreEmptyFolders
+
+	m.Expanded = make(map[int]bool)
+	CursorEntry := 0
+	for i := 1; i < len(Entries); i++ {
+		if OpenPaths[Entries[i].NormPath] {
+			m.Expanded[i] = true
+		}
+		if CursorPath != "" && Entries[i].NormPath <= CursorPath { // sorted, so this ends at the entry or the one above
+			CursorEntry = i
+		}
+	}
+
+	selectEntries(m.Contents)
+	m.buildTree()
+	m.findTargets()
+	m.Rows, m.Cursor = []ivRow{{Index: CursorEntry}}, 0 // buildRows keeps the cursor on this entry
+	m.buildRows()
 }// >>>
 
 func rootDisplayNames(contents *[]Entry) (string, string) {// <<<

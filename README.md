@@ -85,7 +85,7 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 |`-Y`/`--right-younger`| show only younger/newer files right              |
 |`-b`/`--left-bigger`  | show only bigger files left                      |
 |`-B`/`--right-bigger` | show only bigger files right                     |
-|`-i`/`--interactive`  | interactive mode, browse both trees side by side</br>`j`/`k` move, `l`/`h` open/close folders, `L`/`H` open/close recursively, `+`/`-` open/close all, `n`/`N` next/previous difference, `g`/`G` top/bottom, `ctrl+d`/`ctrl+u` half page, `q` quit</br>filters and settings are toggled with the letters of their options (`<`/`>` for `-l`/`-r`, `i` for `-n`), `0` goes back to the start settings, `?` shows all keys</br>the status line shows the current settings as command line flags</br>content differences are colored by default, like with `-c`</br>all other filters and options work as well |
+|`-i`/`--interactive`  | interactive mode, browse both trees side by side</br>`j`/`k` move, `l`/`h` open/close folders, `L`/`H` open/close recursively, `+`/`-` open/close all, `n`/`N` next/previous difference, `g`/`G` top/bottom, `ctrl+d`/`ctrl+u` half page, `enter` diff tool on a file, `r` rescan, `q` quit</br>filters and settings are toggled with the letters of their options (`<`/`>` for `-l`/`-r`, `i` for `-n`), `0` goes back to the start settings, `?` shows all keys</br>the status line shows the current settings as command line flags</br>content differences are colored by default, like with `-c`</br>all other filters and options work as well |
 |`-p`/`--plain`        | print in plain text format</br>use `--single-quotes`/`-q` or `--double-quotes`/`-Q` to wrap in quotes</br>useful in combination with _xargs_ |
 |`-q`/`--single-quotes`| wrap plain output in single quotes               |
 |`-Q`/`--double-quotes`| wrap plain output in double quotes               |
@@ -113,6 +113,27 @@ different casing is ignored. Use `-k` to count the casing as a difference, or `-
 |`-L <string>`/`--left-alias <string>` | display the given string as left root folder name  |
 |`-R <string>`/`--right-alias <string>`| display the given string as right root folder name |
 
+
+## Diff Tool
+
+In interactive mode `enter` on a file opens the file pair in a diff tool. The command is taken from the
+`DIFFEE_DIFFCMD` environment variable, without it `vimdiff {left} {right}` is used if `vimdiff` is installed.
+
+`{left}` and `{right}` are replaced by the paths of the files as shown on the screen (`x` swaps them). `diffee` quotes
+the paths, do not put quotes around the placeholders. For a file that exists on one side only, the missing side gets
+the path where the file would be, so it can be created in the diff tool, e.g. by copying text over and saving in vim.
+After the diff tool has finished, `diffee` reads the file pair again.
+
+The command runs in `sh`, so tools that only print their output need a pager to keep it on the screen:
+
+```sh
+export DIFFEE_DIFFCMD="vimdiff {left} {right}"
+export DIFFEE_DIFFCMD="nvim -d {left} {right}"
+export DIFFEE_DIFFCMD="icdiff {left} {right} | less -R"
+export DIFFEE_DIFFCMD="diff -u {left} {right} | less"
+```
+
+Tools that only print usually fail on a missing file, that is expected.
 
 ## Building `diffee`
 
@@ -167,8 +188,11 @@ different casing is ignored. Use `-k` to count the casing as a difference, or `-
     - done: toggle filters and settings by key, status line with the current settings as flags, `L`/`H` and `+`/`-`
       to open/close recursively/all, `?` help, `0` back to the start settings
       (key mappings are a first draft, to be adjusted after using them)
-    - open file diff view: `DIFFEE_DIFFCMD="icdiff {} {}"` env var (later config file), else `vimdiff` if available
-    - actions with confirmation, then rescan the affected part: copy, delete
+    - done: `enter` on a file opens the diff tool, `r` rescans both folders
+    - later: a config file for the diff tool, `enter` on folders ("compare to"/"set as root")
+    - file actions with upper case keys against accidental presses, with confirmation, then rescan the affected part:
+      `C` copy, `D` delete, `P` paste, `<`/`>` copy to left/right
+      (key conflicts: `C` colors on/off and `<`/`>` left/right orphans need new keys then)
     - compare to, set as root, exclude
     - show `--info` in the cursor line
     - content comparison runs before the screen opens, big projects need it in the background with progress

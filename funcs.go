@@ -449,143 +449,146 @@ func getDirContentInformation(leftroot string, rightroot string, unionset *[]Pat
 	*content = append(*content, Entry{ Path: map[string]string{ "left":  leftroot, "right": rightroot } } )
 
 	for i:=1 ; i < len(*unionset) ; i++ {
-
-		Pair      := (*unionset)[i]
-		NormPath  := Pair.Key
-		IsDotfile := false
-
-		Name := NameRegEx.FindString(NormPath)
-		if Name[:1] == "." {
-			IsDotfile = true
-		}
-
-		// a side that has no real path does not exist, it is never looked up on disk
-		// (on case-insensitive file systems a lookup would find a file with different casing)
-		var LeftPath, RightPath   string = leftroot + NormPath, rightroot + NormPath
-		var LeftName, RightName   string = Name, Name
-		var LErr,     RErr        error  = os.ErrNotExist, os.ErrNotExist
-		var LeftFileInfo, RightFileInfo os.FileInfo
-
-		if Pair.Left != "" {
-			LeftPath = leftroot + Pair.Left
-			LeftName = NameRegEx.FindString(Pair.Left)
-			LeftFileInfo, LErr = os.Stat(LeftPath)
-		}
-		if Pair.Right != "" {
-			RightPath = rightroot + Pair.Right
-			RightName = NameRegEx.FindString(Pair.Right)
-			RightFileInfo, RErr = os.Stat(RightPath)
-		}
-
-		var IsDir          bool      = isDir(Name)
-
-		var LeftSize       int64     = 0
-		var LeftModTime    time.Time = time.Time{}
-		var LeftIsOrphan   bool      = false
-		var LeftIsMissing  bool      = false
-		var LeftSizeState  SizeDiffState = SameSize
-		var LeftTimeState  TimeDiffState = SameTime
-
-		var RightSize      int64     = 0
-		var RightModTime   time.Time = time.Time{}
-		var RightIsOrphan  bool      = false
-		var RightIsMissing bool      = false
-		var RightSizeState  SizeDiffState = SameSize
-		var RightTimeState  TimeDiffState = SameTime
-
-		if LErr != nil {
-			LeftIsMissing = true
-		} else if IsDir != LeftFileInfo.IsDir() {
-			LeftIsMissing = true
-		} else {
-			// println(LeftPath, NormPath, Name, LeftFileInfo.Name())
-			if IsDir == false {
-				LeftSize       = LeftFileInfo.Size()
-				LeftModTime    = LeftFileInfo.ModTime()
-			}
-		}
-
-		if RErr != nil {
-			RightIsMissing = true
-		} else if IsDir != RightFileInfo.IsDir() {
-			RightIsMissing = true
-		} else {
-			// println(RightPath, NormPath, Name, RightFileInfo.Name())
-			if IsDir == false {
-				RightSize       = RightFileInfo.Size()
-				RightModTime    = RightFileInfo.ModTime()
-			}
-		}
-
-		if LeftIsMissing {
-			RightIsOrphan = true
-		}
-
-		if RightIsMissing {
-			LeftIsOrphan = true
-		}
-
-		// size and time can only be compared if the file exists on both sides,
-		// orphans keep SameSize/SameTime, they are never bigger/smaller/newer/older
-		if IsDir == false && !LeftIsMissing && !RightIsMissing {
-			if LeftSize > RightSize {
-				LeftSizeState  = Bigger
-				RightSizeState = Smaller
-			} else if LeftSize < RightSize {
-				LeftSizeState  = Smaller
-				RightSizeState = Bigger
-			}
-
-			if LeftModTime.After(RightModTime) {
-				LeftTimeState  = Newer
-				RightTimeState = Older
-			} else if LeftModTime.Before(RightModTime) {
-				LeftTimeState  = Older
-				RightTimeState = Newer
-			}
-		}
-
-		// content comparison, only for files that exist on both sides and only when the result is used
-		var IsDiff     bool  = false
-		var DiffOffset int64 = 0
-		if IsDir == false && !LeftIsMissing && !RightIsMissing && needContentCompare() {
-			IsDiff, DiffOffset = compareFiles(LeftPath, RightPath, LeftSize, RightSize, showContentDiff() && Arg_Info)
-		}
-
-		// empty on disk, a missing side counts as empty
-		var IsEmpty bool
-		if IsDir {
-			if Arg_IgnoreEmptyFolders { // only read the folders when needed
-				IsEmpty = (LeftIsMissing  || isEmptyFolder(LeftPath)) &&
-				          (RightIsMissing || isEmptyFolder(RightPath))
-			}
-		} else {
-			IsEmpty = (LeftSize == 0 && RightSize == 0) // a missing side has size 0
-		}
-
-		NewEntry := Entry {
-
-			NormPath  : NormPath,
-			Name      : Name,
-			IsDir     : IsDir,
-			IsDotfile : IsDotfile,
-			IsDiff    : IsDiff,
-			DiffOffset: DiffOffset,
-			IsEmpty   : IsEmpty,
-			IsCaseDiff: (!LeftIsMissing && !RightIsMissing && LeftName != RightName),
-
-			Path     : map[string]string        { "left": LeftPath     , "right": RightPath      },
-			RealName : map[string]string        { "left": LeftName     , "right": RightName      },
-			Size     : map[string]int64         { "left": LeftSize     , "right": RightSize      },
-			ModTime  : map[string]time.Time     { "left": LeftModTime  , "right": RightModTime   },
-			IsMissing: map[string]bool          { "left": LeftIsMissing, "right": RightIsMissing },
-			IsOrphan : map[string]bool          { "left": LeftIsOrphan , "right": RightIsOrphan  },
-			SizeDiff : map[string]SizeDiffState { "left": LeftSizeState, "right": RightSizeState },
-			TimeDiff : map[string]TimeDiffState { "left": LeftTimeState, "right": RightTimeState }}
-
-			*content  = append(*content, NewEntry)
+		*content = append(*content, makeEntry(leftroot, rightroot, (*unionset)[i]))
 	}
 
+}// >>>
+
+func makeEntry(leftroot string, rightroot string, Pair PathPair) Entry {// <<<
+// makeEntry reads and compares one left/right pair, also used to re-read a single pair
+	NormPath  := Pair.Key
+	IsDotfile := false
+
+	Name := NameRegEx.FindString(NormPath)
+	if Name[:1] == "." {
+		IsDotfile = true
+	}
+
+	// a side that has no real path does not exist, it is never looked up on disk
+	// (on case-insensitive file systems a lookup would find a file with different casing)
+	var LeftPath, RightPath   string = leftroot + NormPath, rightroot + NormPath
+	var LeftName, RightName   string = Name, Name
+	var LErr,     RErr        error  = os.ErrNotExist, os.ErrNotExist
+	var LeftFileInfo, RightFileInfo os.FileInfo
+
+	if Pair.Left != "" {
+		LeftPath = leftroot + Pair.Left
+		LeftName = NameRegEx.FindString(Pair.Left)
+		LeftFileInfo, LErr = os.Stat(LeftPath)
+	}
+	if Pair.Right != "" {
+		RightPath = rightroot + Pair.Right
+		RightName = NameRegEx.FindString(Pair.Right)
+		RightFileInfo, RErr = os.Stat(RightPath)
+	}
+
+	var IsDir          bool      = isDir(Name)
+
+	var LeftSize       int64     = 0
+	var LeftModTime    time.Time = time.Time{}
+	var LeftIsOrphan   bool      = false
+	var LeftIsMissing  bool      = false
+	var LeftSizeState  SizeDiffState = SameSize
+	var LeftTimeState  TimeDiffState = SameTime
+
+	var RightSize      int64     = 0
+	var RightModTime   time.Time = time.Time{}
+	var RightIsOrphan  bool      = false
+	var RightIsMissing bool      = false
+	var RightSizeState  SizeDiffState = SameSize
+	var RightTimeState  TimeDiffState = SameTime
+
+	if LErr != nil {
+		LeftIsMissing = true
+	} else if IsDir != LeftFileInfo.IsDir() {
+		LeftIsMissing = true
+	} else {
+		// println(LeftPath, NormPath, Name, LeftFileInfo.Name())
+		if IsDir == false {
+			LeftSize       = LeftFileInfo.Size()
+			LeftModTime    = LeftFileInfo.ModTime()
+		}
+	}
+
+	if RErr != nil {
+		RightIsMissing = true
+	} else if IsDir != RightFileInfo.IsDir() {
+		RightIsMissing = true
+	} else {
+		// println(RightPath, NormPath, Name, RightFileInfo.Name())
+		if IsDir == false {
+			RightSize       = RightFileInfo.Size()
+			RightModTime    = RightFileInfo.ModTime()
+		}
+	}
+
+	if LeftIsMissing {
+		RightIsOrphan = true
+	}
+
+	if RightIsMissing {
+		LeftIsOrphan = true
+	}
+
+	// size and time can only be compared if the file exists on both sides,
+	// orphans keep SameSize/SameTime, they are never bigger/smaller/newer/older
+	if IsDir == false && !LeftIsMissing && !RightIsMissing {
+		if LeftSize > RightSize {
+			LeftSizeState  = Bigger
+			RightSizeState = Smaller
+		} else if LeftSize < RightSize {
+			LeftSizeState  = Smaller
+			RightSizeState = Bigger
+		}
+
+		if LeftModTime.After(RightModTime) {
+			LeftTimeState  = Newer
+			RightTimeState = Older
+		} else if LeftModTime.Before(RightModTime) {
+			LeftTimeState  = Older
+			RightTimeState = Newer
+		}
+	}
+
+	// content comparison, only for files that exist on both sides and only when the result is used
+	var IsDiff     bool  = false
+	var DiffOffset int64 = 0
+	if IsDir == false && !LeftIsMissing && !RightIsMissing && needContentCompare() {
+		IsDiff, DiffOffset = compareFiles(LeftPath, RightPath, LeftSize, RightSize, showContentDiff() && Arg_Info)
+	}
+
+	// empty on disk, a missing side counts as empty
+	var IsEmpty bool
+	if IsDir {
+		if Arg_IgnoreEmptyFolders { // only read the folders when needed
+			IsEmpty = (LeftIsMissing  || isEmptyFolder(LeftPath)) &&
+			          (RightIsMissing || isEmptyFolder(RightPath))
+		}
+	} else {
+		IsEmpty = (LeftSize == 0 && RightSize == 0) // a missing side has size 0
+	}
+
+	NewEntry := Entry {
+
+		NormPath  : NormPath,
+		Name      : Name,
+		IsDir     : IsDir,
+		IsDotfile : IsDotfile,
+		IsDiff    : IsDiff,
+		DiffOffset: DiffOffset,
+		IsEmpty   : IsEmpty,
+		IsCaseDiff: (!LeftIsMissing && !RightIsMissing && LeftName != RightName),
+
+		Path     : map[string]string        { "left": LeftPath     , "right": RightPath      },
+		RealName : map[string]string        { "left": LeftName     , "right": RightName      },
+		Size     : map[string]int64         { "left": LeftSize     , "right": RightSize      },
+		ModTime  : map[string]time.Time     { "left": LeftModTime  , "right": RightModTime   },
+		IsMissing: map[string]bool          { "left": LeftIsMissing, "right": RightIsMissing },
+		IsOrphan : map[string]bool          { "left": LeftIsOrphan , "right": RightIsOrphan  },
+		SizeDiff : map[string]SizeDiffState { "left": LeftSizeState, "right": RightSizeState },
+		TimeDiff : map[string]TimeDiffState { "left": LeftTimeState, "right": RightTimeState }}
+
+	return NewEntry
 }// >>>
 
 func decorateText(entry *Entry, side string) string {// <<<

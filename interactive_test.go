@@ -1,8 +1,13 @@
 package main
 
 import (
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"fmt"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -13,13 +18,18 @@ import (
 // and returns an interactive model with the given screen size.
 func ivSetup(t *testing.T, width, height int) *ivModel {
 	t.Helper()
+	return ivSetupDirs(t, "testdir/a/", "testdir/b/", width, height)
+}
+
+func ivSetupDirs(t *testing.T, left, right string, width, height int) *ivModel {
+	t.Helper()
 	t.Cleanup(func() { applySettings(ivSettings{}); Arg_Interactive = false }) // all settings off for the next test
 	setNoColor()
 	Arg_Interactive = true
 	var Paths   []PathPair
 	var Entries []Entry
-	getUnionSetOfDirContents("testdir/a/", "testdir/b/", &Paths)
-	getDirContentInformation("testdir/a/", "testdir/b/", &Paths, &Entries)
+	getUnionSetOfDirContents(left, right, &Paths)
+	getDirContentInformation(left, right, &Paths, &Entries)
 	selectEntries(&Entries)
 	m := newIvModel(&Entries)
 	m.Update(tea.WindowSizeMsg{Width: width, Height: height})
@@ -452,5 +462,144 @@ func TestInteractiveEverythingFilteredOut(t *testing.T) {
 	ivKeys(m, "j", "n", "l", "h", "L", "H", "+", "-", "G", "?") // must not crash
 	if !m.ShowHelp {
 		t.Fatalf("? should work even when nothing is shown")
+	}
+}
+
+// ivCopyTestdir copies testdir into a temporary folder, for tests that change files
+func ivCopyTestdir(t *testing.T) string {
+	t.Helper()
+	Dst := t.TempDir()
+	Err := filepath.WalkDir("testdir", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		Target := filepath.Join(Dst, p)
+		if d.IsDir() {
+			return os.MkdirAll(Target, 0o755)
+		}
+		Data, Err := os.ReadFile(p)
+		if Err != nil {
+			return Err
+		}
+		return os.WriteFile(Target, Data, 0o644)
+	})
+	if Err != nil {
+		t.Fatal(Err)
+	}
+	return filepath.Join(Dst, "testdir") + "/"
+}
+
+func TestShellQuote(t *testing.T) {
+	if got := shellQuote("it's a file"); got != `'it'\''s a file'` {
+		t.Fatalf("got %s", got)
+	}
+	Out, Err := exec.Command("sh", "-c", "printf %s "+shellQuote("a 'b' $c {right}")).Output()
+	if Err != nil || string(Out) != "a 'b' $c {right}" {
+		t.Fatalf("sh did not get the original string back: %q %v", Out, Err)
+	}
+}
+
+func TestInteractiveDiffCommandLine(t *testing.T) {
+	t.Setenv("DIFFEE_DIFFCMD", "mytool {left} {right} | less -R")
+	m := ivSetup(t, 80, 30)
+	Line, _ := m.diffCommandLine(ivIndexOf(m, "bar"))
+	if Line != "mytool 'testdir/a/bar' 'testdir/b/bar' | less -R" {
+		t.Fatalf("got %q", Line)
+	}
+	// a missing side gets the path where the file would be
+	Line, _ = m.diffCommandLine(ivIndexOf(m, "blub"))
+	if Line != "mytool 'testdir/a/blub' 'testdir/b/blub' | less -R" {
+		t.Fatalf("got %q", Line)
+	}
+	// swapped: {left} is what is shown on the left
+	ivKeys(m, "x")
+	Line, _ = m.diffCommandLine(ivIndexOf(m, "bar"))
+	if Line != "mytool 'testdir/b/bar' 'testdir/a/bar' | less -R" {
+		t.Fatalf("got %q", Line)
+	}
+	// with case-insensitive pairing the real names are used
+	Line, _ = m.diffCommandLine(ivIndexOf(m, "myfile.txt"))
+	if Line != "mytool 'testdir/b/MyFile.txt' 'testdir/a/myfile.txt' | less -R" {
+		t.Fatalf("got %q", Line)
+	}
+}
+
+func TestInteractiveEnterOnlyOnFiles(t *testing.T) {
+	t.Setenv("DIFFEE_DIFFCMD", "true")
+	m := ivSetup(t, 80, 30)
+	m.moveCursorTo(ivIndexOf(m, "one/"))
+	if _, Cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); Cmd != nil || m.Expanded[ivIndexOf(m, "one/")] {
+		t.Fatalf("enter on a folder should do nothing")
+	}
+	m.moveCursorTo(ivIndexOf(m, "bar"))
+	if _, Cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); Cmd == nil {
+		t.Fatalf("enter on a file should start the diff tool")
+	}
+}
+
+func TestInteractiveRereadAfterDiffTool(t *testing.T) {
+	Dir := ivCopyTestdir(t)
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 80, 30)
+	Blub := ivIndexOf(m, "blub")
+	if !(*m.Contents)[Blub].IsOrphan["right"] {
+		t.Fatalf("blub should be a right orphan at the start")
+	}
+	// as if the user created the missing file in the diff tool, with the same (empty) content
+	if Err := os.WriteFile(Dir+"a/blub", nil, 0o644); Err != nil {
+		t.Fatal(Err)
+	}
+	m.Update(ivDiffDoneMsg{Index: Blub})
+	E := &(*m.Contents)[Blub]
+	if E.IsOrphan["right"] || E.IsMissing["left"] || E.Differs {
+		t.Fatalf("blub should now exist on both sides and be the same")
+	}
+	// changed content is detected too
+	os.WriteFile(Dir+"a/bar", []byte("changed"), 0o644)
+	m.Update(ivDiffDoneMsg{Index: ivIndexOf(m, "bar")})
+	if !(*m.Contents)[ivIndexOf(m, "bar")].Differs {
+		t.Fatalf("bar should differ")
+	}
+	os.WriteFile(Dir+"a/bar", []byte("hello world\n"), 0o644) // same as b/bar
+	m.Update(ivDiffDoneMsg{Index: ivIndexOf(m, "bar")})
+	if (*m.Contents)[ivIndexOf(m, "bar")].Differs {
+		t.Fatalf("bar should be the same now")
+	}
+}
+
+func TestInteractiveDiffToolExitCodes(t *testing.T) {
+	m := ivSetup(t, 80, 30)
+	Bar := ivIndexOf(m, "bar")
+	for Code, Want := range map[int]string{0: "", 1: "", 2: "diff tool exited with code 2"} {
+		Err := exec.Command("sh", "-c", fmt.Sprintf("exit %d", Code)).Run()
+		m.Update(ivDiffDoneMsg{Index: Bar, Err: Err})
+		if m.Message != Want {
+			t.Fatalf("exit code %d: got message %q, want %q", Code, m.Message, Want)
+		}
+		m.Message = ""
+	}
+}
+
+func TestInteractiveRescan(t *testing.T) {
+	Dir := ivCopyTestdir(t)
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 80, 30)
+	m.jumpTo(ivIndexOf(m, "one/somefile")) // opens one/
+	m.moveCursorTo(ivIndexOf(m, "one/two/"))
+
+	os.WriteFile(Dir+"a/new.txt", []byte("x"), 0o644) // new left orphan
+	os.Remove(Dir+"a/bar")                            // bar becomes a right orphan
+	os.RemoveAll(Dir+"a/potato")                      // a left orphan folder disappears
+
+	ivKeys(m, "r")
+	if !ivHasRow(m, "new.txt") || ivHasRow(m, "potato/") {
+		t.Fatalf("rescan should show new.txt and no potato/: %v", ivRowNames(m))
+	}
+	if !(*m.Contents)[ivIndexOf(m, "bar")].IsOrphan["right"] {
+		t.Fatalf("bar should be a right orphan after the rescan")
+	}
+	if !ivHasRow(m, "one/somefile") || ivCurrentName(m) != "one/two/" {
+		t.Fatalf("one/ should stay open and the cursor on one/two/, cursor %q", ivCurrentName(m))
+	}
+	if m.Message != "rescanned" {
+		t.Fatalf("expected a message")
 	}
 }
