@@ -278,7 +278,6 @@ func main() {
 	rootCmd.Flags().BoolVarP(&Arg_NoColor      , "no-color"     , "C", false , "turn colored output off, overwrites NO_COLOR")
 	rootCmd.Flags().StringVarP(&Arg_LeftAlias  , "left-alias"   , "L", ""    , "display the given string as left root folder name")
 	rootCmd.Flags().StringVarP(&Arg_RightAlias , "right-alias"  , "R", ""    , "display the given string as right root folder name")
-	// rootCmd.Flags().BoolVarP(&Arg_ShortenRoot  , "shorten-root" , "S", false , "shorten the root path if possible")
 	// >>>
 
 

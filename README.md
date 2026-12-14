@@ -53,15 +53,15 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 |`-h`/`--help`   | print help                                                |
 |`-v`/`--version`| print version                                             |
 |`--bash`        | generate bash-completion script in CWD named `diffee.bash`|
-|`--zsh`         | generate bash-completion script in CWD named `diffee.zsh` |
-|`--fish`        | generate bash-completion script in CWD named `diffee.fish`|
+|`--zsh`         | generate zsh-completion script in CWD named `diffee.zsh`  |
+|`--fish`        | generate fish-completion script in CWD named `diffee.fish`|
 
 ### Control Input
 
 | Option                         | Description                                |
 |--------------------------------|--------------------------------------------|
 |`-a`/`--all`                    | don't ignore dotfiles                      |
-|`-D`/`--depth`                  | limit depth, 0 is no limit and the default |
+|`-D <num>`/`--depth <num>`      | limit depth, 0 is no limit and the default |
 |`-I <regex>`/`--include <regex>`| include matching paths into diff</br>can be used multiple times</br>if `--include` and `--exclude` are used together then `--include` is applied first |
 |`-E <regex>`/`--exclude <regex>`| exclude matching paths from diff</br>can be used multiple times</br>if `--include` and `--exclude` are used together then `--include` is applied first |
 
@@ -84,7 +84,7 @@ Compare `left_dir` to `right_dir`. If `left_dir` is omitted, the current working
 |`-Y`/`--right-younger`| show only younger/newer files right              |
 |`-b`/`--left-bigger`  | show only bigger files left                      |
 |`-B`/`--right-bigger` | show only bigger files right                     |
-|`-p`/`--plain`        | print differences in plain format</br>use `--single-quotes`/`-q` or `--double-quotes`/`-Q` to wrap in quotes</br>useful in combination with _xargs_ |
+|`-p`/`--plain`        | print in plain text format</br>use `--single-quotes`/`-q` or `--double-quotes`/`-Q` to wrap in quotes</br>useful in combination with _xargs_ |
 |`-q`/`--single-quotes`| wrap plain output in single quotes               |
 |`-Q`/`--double-quotes`| wrap plain output in double quotes               |
 
@@ -107,7 +107,7 @@ different casing is ignored. Use `-k` to count the casing as a difference, or `-
 |--------------------------------------|----------------------------------------------------|
 |`-x`/`--swap`                         | swap sides                                         |
 |`-n`/`--info`                         | print file diff info                               |
-|`-C`/`--no-color`                     | turn colored output off</b>overwrites `NO_COLOR`   |
+|`-C`/`--no-color`                     | turn colored output off</br>alternatively use the `NO_COLOR` env var |
 |`-L <string>`/`--left-alias <string>` | display the given string as left root folder name  |
 |`-R <string>`/`--right-alias <string>`| display the given string as right root folder name |
 
@@ -127,7 +127,7 @@ different casing is ignored. Use `-k` to count the casing as a difference, or `-
 ### Features
 - config file and/or env vars for default flags and colors - only if user feedback demands it
 - second `--all` or `--All/-A` to also not skip .git folders?
-- `-I` like `--respect-vcs-ignore` (see fd / rg options)
+- `--respect-vcs-ignore` (see fd / rg options)
 - color folders by their diff status (a folder is different if anything inside differs), currently only files are colored
 - create diff report (html, pdf)
 - `--interactive/-i` interactive mode to bring it much closer to `Beyond Compare`.
