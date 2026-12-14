@@ -1,0 +1,56 @@
+# ToDo
+
+## Improvements
+- how to handle big depths that don't fit on screen?
+- performance for big projects, measure first, then improve
+    - measure on a big project, to see if the scan, the content comparison or the output is the slow part:
+      `time diffee A B` (scan only), `time diffee -s -d A B` (+ size/time), `time diffee -d A B` (+ content)
+    - cheap wins without threads:
+        - use `filepath.WalkDir` instead of `filepath.Walk` (does not read the file info of every entry while walking)
+        - do not `os.Stat` every path a second time after the scan, reuse the scan info or only stat when a flag needs it
+    - parallel work:
+        - scan left and right side at the same time (simple first step)
+        - compare several file pairs at the same time (helps most on SSDs and network drives, only runs with `-d/-m/-c`)
+    - check if rendering a huge tree (lipgloss) is slow too
+    - not the same as interactive mode: interactive mode needs work in the background to stay responsive (progress,
+      partial results), not necessarily parallel work; a fast core (scan → compare → select) that can run in the
+      background and redo a part of the tree helps both
+- windows support: big projects are on windows, the scan uses `/` based path functions (`path` instead of
+  `path/filepath`), needs a test run on windows (`GOOS=windows go build`)
+
+## Features
+- config file and/or env vars for default flags and colors - only if user feedback demands it
+- `--respect-gitignore` (see fd / rg options), git only
+- interactive mode: color collapsed folders purple if they are different (a folder is different if anything inside differs), currently only files and orphan folders are colored
+- create diff report (html, pdf)
+- read a side from a path list file instead of scanning the disk
+    - use cases: the folder is not available locally (someone sends the list), testing unix/windows/mixed paths without a windows machine
+    - idea: detect it by type, a folder argument is scanned, a file argument is read as list, no new flags needed
+      (`diffee list.txt ~/folder`), later `-` for stdin; alternative: explicit flags, free letter pairs are `-g/-G`, `-j/-J`, `-u/-U`, `-w/-W`
+    - the list only replaces the scan, matching/filtering/output stay the same
+    - format: one relative path per line, folders end with `/`, order does not matter (diffee sorts)
+        - plain `fd | sort` or `find` output does not fit: folders are not reliably marked with `/`, `fd` skips hidden and
+          gitignored files by default (fake orphans), `find` adds `./`
+        - better: let diffee write the list (export option), so the format is always right
+    - paths only means structural comparison only (orphans, `-f/-F`, `-k/-K`, `-I/-E/-D/-a/-A`, `-e`); flags that need data
+      (`-c`, content part of `-d/-m`, `-s/-t`, `-y/-Y/-b/-B`, `-n`, `-z/-Z`) must fail with a clear error, not treat everything as same
+    - step 2: optional columns for size and modification time so `-s/-t` work; content would need a checksum column
+    - when reading: convert `\` to `/`, strip `\r` (CRLF), require relative paths or strip the common prefix of absolute ones
+      (`C:/...`, `C:\...`), expect UTF-8 (PowerShell may write UTF-16)
+    - note: tests matching and display with windows style paths, but not the real scan on windows; the scan currently uses
+      `/` based path functions, real windows support needs a test run on windows (`GOOS=windows go build`)
+- interactive mode `--interactive/-i`, to bring it much closer to `Beyond Compare`
+    - done: both trees side by side with one cursor, scrolling, open/close folders, vim-style keys
+    - done: `n`/`N` jump to next/previous difference and open the folders on the way, wraps around like a vim search
+      (vim uses `n`/`N` to repeat a search, so a later `/` search needs other keys)
+    - done: toggle filters and settings by key, status line with the current settings as flags, `L`/`H` and `+`/`-`
+      to open/close recursively/all, `?` help, `0` back to the start settings
+      (key mappings are a first draft, to be adjusted after using them)
+    - done: `enter` on a file opens the diff tool, `r` rescans both folders
+    - later: a config file for the diff tool, `enter` on folders ("compare to"/"set as root")
+    - file actions with upper case keys against accidental presses, with confirmation, then rescan the affected part:
+      `C` copy, `D` delete, `P` paste, `<`/`>` copy to left/right
+      (key conflicts: `C` colors on/off and `<`/`>` left/right orphans need new keys then)
+    - compare to, set as root, exclude
+    - show `--info` in the cursor line
+    - content comparison runs before the screen opens, big projects need it in the background with progress
