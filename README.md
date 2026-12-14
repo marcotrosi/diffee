@@ -130,6 +130,22 @@ different casing is ignored. Use `-k` to count the casing as a difference, or `-
 - `--respect-gitignore` (see fd / rg options), git only
 - interactive mode: color collapsed folders purple if they are different (a folder is different if anything inside differs), currently only files and orphan folders are colored
 - create diff report (html, pdf)
+- read a side from a path list file instead of scanning the disk
+    - use cases: the folder is not available locally (someone sends the list), testing unix/windows/mixed paths without a windows machine
+    - idea: detect it by type, a folder argument is scanned, a file argument is read as list, no new flags needed
+      (`diffee list.txt ~/folder`), later `-` for stdin; alternative: explicit flags, free letter pairs are `-g/-G`, `-j/-J`, `-u/-U`, `-w/-W`
+    - the list only replaces the scan, matching/filtering/output stay the same
+    - format: one relative path per line, folders end with `/`, order does not matter (diffee sorts)
+        - plain `fd | sort` or `find` output does not fit: folders are not reliably marked with `/`, `fd` skips hidden and
+          gitignored files by default (fake orphans), `find` adds `./`
+        - better: let diffee write the list (export option), so the format is always right
+    - paths only means structural comparison only (orphans, `-f/-F`, `-k/-K`, `-I/-E/-D/-a/-A`, `-e`); flags that need data
+      (`-c`, content part of `-d/-m`, `-s/-t`, `-y/-Y/-b/-B`, `-n`, `-z/-Z`) must fail with a clear error, not treat everything as same
+    - step 2: optional columns for size and modification time so `-s/-t` work; content would need a checksum column
+    - when reading: convert `\` to `/`, strip `\r` (CRLF), require relative paths or strip the common prefix of absolute ones
+      (`C:/...`, `C:\...`), expect UTF-8 (PowerShell may write UTF-16)
+    - note: tests matching and display with windows style paths, but not the real scan on windows; the scan currently uses
+      `/` based path functions, real windows support needs a test run on windows (`GOOS=windows go build`)
 - `--interactive/-i` interactive mode to bring it much closer to `Beyond Compare`.
     - has to use some kind of view/window in case the tree doesn't fit on its half side
 	- copy
