@@ -21,7 +21,6 @@
 ## Features
 - config file and/or env vars for default flags and colors - only if user feedback demands it
 - `--respect-gitignore` (see fd / rg options), git only
-- interactive mode: color collapsed folders purple if they are different (a folder is different if anything inside differs), currently only files and orphan folders are colored
 - create diff report (html, pdf)
 - read a side from a path list file instead of scanning the disk
     - use cases: the folder is not available locally (someone sends the list), testing unix/windows/mixed paths without a windows machine
@@ -53,4 +52,6 @@
       (key conflicts: `C` colors on/off and `<`/`>` left/right orphans need new keys then)
     - compare to, set as root, exclude
     - done: `--info` in the cursor line, details of the entry under the cursor in the status line
+    - done: folders with differences inside are purple (the "differs" color), open or closed, under the current filters
+    - improve the status line, the details line is visually confusing at the moment
     - content comparison runs before the screen opens, big projects need it in the background with progress

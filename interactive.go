@@ -749,6 +749,11 @@ func (m *ivModel) renderCell(row ivRow, side string, selected bool, W int) strin
 		}
 		return StyleCursor.Render(fitWidth(row.Prefix+Marker+Name+infoText(E, side), W))
 	}
+	if E.IsDir && !E.IsOrphan["left"] && !E.IsOrphan["right"] && m.DiffsIn[row.Index] > 0 {
+		// differences inside (what n/N jumps to with the current filters): the "differs" color,
+		// open or closed, it wins over the case color, orphan folders keep their own color
+		return fitWidth(row.Prefix+Marker+StyleDiff.Render(E.RealName[side]), W)
+	}
 	return fitWidth(row.Prefix+Marker+decorateText(E, side), W)
 }// >>>
 

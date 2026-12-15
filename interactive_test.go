@@ -668,3 +668,28 @@ func TestInteractiveStatusFolderCount(t *testing.T) {
 		t.Fatalf("want %q in %q", Want, ivStatus(m))
 	}
 }
+
+func TestInteractiveFolderWithDiffsColored(t *testing.T) {
+	m := ivSetup(t, 100, 30)
+	ivKeys(m, "C") // colors on
+	One, Potato := ivIndexOf(m, "one/"), ivIndexOf(m, "potato/")
+	Diff := StyleDiff.Render("one/")
+	for _, open := range []bool{false, true} {
+		m.Expanded[One] = open
+		m.buildRows()
+		m.moveCursorTo(Potato) // cursor somewhere else, the cursor line is not colored
+		if !strings.Contains(m.View().Content, Diff) {
+			t.Fatalf("one/ should be colored like a difference (open=%v)", open)
+		}
+	}
+	// orphan folders keep the orphan color
+	if !strings.Contains(m.renderCell(ivRow{Index: Potato}, "left", false, 50), StyleOrphan.Render("potato/")) {
+		t.Fatalf("potato/ should keep the orphan color")
+	}
+	// with "only same" there is nothing different inside one/
+	ivKeys(m, "m")
+	m.moveCursorTo(Potato)
+	if strings.Contains(m.View().Content, Diff) {
+		t.Fatalf("with m one/ should not be colored")
+	}
+}
