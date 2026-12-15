@@ -54,6 +54,7 @@
       or the entry under the cursor, asks first, folders are merged like `cp -R` (extra files at the destination stay),
       missing folders are created, existing destinations keep their name, permissions and times are kept, links as links
     - later: mirror a folder (also delete files that only exist at the destination), `P` paste
+    - done: `a`/`A` toggle dotfiles / dotfiles with `.git` (rescans)
     - `C` is still colors on/off (the C copy idea is replaced by `<`/`>`)
     - done: `space` marks/unmarks the entry on the active side and moves down, `backspace` removes all marks,
       `D` deletes all marks (also those hidden by filters, the question warns first), marks survive swap/filters/rescan

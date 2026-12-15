@@ -55,6 +55,7 @@ type ivSettings struct {
 	LeftYounger, RightYounger, LeftBigger, RightBigger bool
 	Size, Time, Content                              bool
 	Swap, Info, Color                                bool
+	All, AllWithGit                                  bool // decided by the scan, changing them rescans
 }
 
 type ivModel struct {
@@ -128,6 +129,7 @@ var ivHelpText = []string{
 	"  y / Y         only younger left / right",
 	"  b / B         only bigger left / right",
 	"  e             hide folders that appear empty after filtering",
+	"  a / A         show dotfiles / also .git                (rescans)",
 	"  z / Z         ignore empty files / folders",
 	"  0             back to the settings at the start",
 	"",
@@ -150,6 +152,7 @@ func captureSettings() ivSettings {// <<<
 		LeftYounger: Arg_LeftYounger, RightYounger: Arg_RightYounger, LeftBigger: Arg_LeftBigger, RightBigger: Arg_RightBigger,
 		Size: Arg_Size, Time: Arg_Time, Content: Arg_Content,
 		Swap: Arg_Swap, Info: Arg_Info, Color: ColorOn,
+		All: Arg_All, AllWithGit: Arg_AllWithGit,
 	}
 }// >>>
 
@@ -160,6 +163,7 @@ func applySettings(s ivSettings) {// <<<
 	Arg_LeftYounger, Arg_RightYounger, Arg_LeftBigger, Arg_RightBigger = s.LeftYounger, s.RightYounger, s.LeftBigger, s.RightBigger
 	Arg_Size, Arg_Time, Arg_Content = s.Size, s.Time, s.Content
 	Arg_Swap, Arg_Info = s.Swap, s.Info
+	Arg_All, Arg_AllWithGit = s.All, s.AllWithGit
 	if s.Color {
 		setColor()
 	} else {
@@ -669,7 +673,10 @@ func (m *ivModel) cursorDetails() string {// <<<
 
 func (m *ivModel) handleSettingKey(key string) bool {// <<<
 // toggles a setting, returns false if the key is not a setting key
+	All, AllWithGit := Arg_All, Arg_AllWithGit
 	switch key {
+	case "a": toggle(&Arg_All, &Arg_AllWithGit)
+	case "A": toggle(&Arg_AllWithGit, &Arg_All)
 	case "d": toggle(&Arg_Diff, &Arg_Same)
 	case "m": toggle(&Arg_Same, &Arg_Diff)
 	case "f": toggle(&Arg_Files, &Arg_Folders)
@@ -702,7 +709,11 @@ func (m *ivModel) handleSettingKey(key string) bool {// <<<
 	default:
 		return false
 	}
-	m.refresh()
+	if Arg_All != All || Arg_AllWithGit != AllWithGit {
+		m.rescan() // dotfiles are decided by the scan
+	} else {
+		m.refresh()
+	}
 	return true
 }// >>>
 
