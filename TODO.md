@@ -50,8 +50,11 @@
       (key mappings are a first draft, to be adjusted after using them)
     - done: `enter` on a file opens the diff tool, `r` rescans both folders
     - later: a config file for the diff tool, `enter` on folders ("compare to"/"set as root")
-    - more file actions with upper case keys against accidental presses, with confirmation: `C` copy, `P` paste
-      (copy not decided yet: from the active side, or `<`/`>`; key conflict: `C` colors on/off needs a new key)
+    - done: `<`/`>` copy to the left/right as on the screen, independent of the active side: the marks of the source side
+      or the entry under the cursor, asks first, folders are merged like `cp -R` (extra files at the destination stay),
+      missing folders are created, existing destinations keep their name, permissions and times are kept, links as links
+    - later: mirror a folder (also delete files that only exist at the destination), `P` paste
+    - `C` is still colors on/off (the C copy idea is replaced by `<`/`>`)
     - done: `space` marks/unmarks the entry on the active side and moves down, `backspace` removes all marks,
       `D` deletes all marks (also those hidden by filters, the question warns first), marks survive swap/filters/rescan
     - later: a key to mark all differences/visible entries on the active side, a read-only flag, delete to trash

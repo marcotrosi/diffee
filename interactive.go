@@ -106,8 +106,7 @@ var ivHelpText = []string{
 	"  L / H         open / close folder and everything below it",
 	"  + / -         open / close all folders",
 	"  g / G         top / bottom",
-	"  ctrl+d / u    half page down / up",
-	"  ctrl+f / b    page down / up",
+	"  { / }         half page up / down",
 	"  n / N         next / previous difference",
 	"  enter         open the file pair in the diff tool, DIFFEE_DIFFCMD, default: vimdiff {left} {right}",
 	"  r             rescan both folders",
@@ -116,6 +115,8 @@ var ivHelpText = []string{
 	"file actions (always ask first, y confirms, any other key cancels)",
 	"  space         mark / unmark the entry on the active side and move down",
 	"  backspace     remove all marks",
+	"  < / >         copy to the left / to the right, the marked entries of the source side,",
+	"                without marks the entry under the cursor (folders are merged, files overwritten)",
 	"  D             delete the marked entries, without marks the entry on the active side",
 	"                (folders with everything in them)",
 	"",
@@ -123,7 +124,7 @@ var ivHelpText = []string{
 	"  d / m         only different / only same",
 	"  f / F         only files / only folders",
 	"  o / O         only orphans / no orphans",
-	"  < / >         only left / only right orphans          (-l / -r)",
+	"  [ / ]         only left / only right orphans          (-l / -r)",
 	"  y / Y         only younger left / right",
 	"  b / B         only bigger left / right",
 	"  e             hide folders that appear empty after filtering",
@@ -504,14 +505,10 @@ func (m *ivModel) update(msg tea.Msg) tea.Cmd {// <<<
 			m.Cursor = 0
 		case "G", "end":
 			m.Cursor = len(m.Rows) - 1
-		case "ctrl+d":
+		case "}", "pgdown":
 			m.Cursor += Half
-		case "ctrl+u":
+		case "{", "pgup":
 			m.Cursor -= Half
-		case "ctrl+f", "pgdown":
-			m.Cursor += m.treeHeight()
-		case "ctrl+b", "pgup":
-			m.Cursor -= m.treeHeight()
 		case "n":
 			m.jumpDiff(true)
 		case "N":
@@ -531,6 +528,10 @@ func (m *ivModel) update(msg tea.Msg) tea.Cmd {// <<<
 			} else {
 				m.askDelete(Current)
 			}
+		case "<":
+			m.askCopy(Current, "right", "left")
+		case ">":
+			m.askCopy(Current, "left", "right")
 		case "space":
 			m.toggleMark(Current)
 		case "backspace":
@@ -675,8 +676,8 @@ func (m *ivModel) handleSettingKey(key string) bool {// <<<
 	case "F": toggle(&Arg_Folders, &Arg_Files)
 	case "o": toggle(&Arg_Orphans,      &Arg_NoOrphans, &Arg_LeftOrphans, &Arg_RightOrphans)
 	case "O": toggle(&Arg_NoOrphans,    &Arg_Orphans,   &Arg_LeftOrphans, &Arg_RightOrphans)
-	case "<": toggle(&Arg_LeftOrphans,  &Arg_Orphans,   &Arg_NoOrphans,   &Arg_RightOrphans)
-	case ">": toggle(&Arg_RightOrphans, &Arg_Orphans,   &Arg_NoOrphans,   &Arg_LeftOrphans)
+	case "[": toggle(&Arg_LeftOrphans,  &Arg_Orphans,   &Arg_NoOrphans,   &Arg_RightOrphans)
+	case "]": toggle(&Arg_RightOrphans, &Arg_Orphans,   &Arg_NoOrphans,   &Arg_LeftOrphans)
 	case "y": toggle(&Arg_LeftYounger,  &Arg_RightYounger)
 	case "Y": toggle(&Arg_RightYounger, &Arg_LeftYounger)
 	case "b": toggle(&Arg_LeftBigger,   &Arg_RightBigger)
@@ -1250,6 +1251,124 @@ func (m *ivModel) askDeleteMarked() {// <<<
 			m.Message = fmt.Sprintf("deleted %d, %d failed: %v", len(Targets)-Failed, Failed, FirstErr)
 		} else {
 			m.Message = "deleted " + entries(len(Targets), "")
+		}
+	}}
+}// >>>
+
+func dataSide(screenside string) string {// <<<
+// "left"/"right" of the data for a side of the screen, they differ after swapping
+	if Arg_Swap {
+		return map[string]string{"left": "right", "right": "left"}[screenside]
+	}
+	return screenside
+}// >>>
+
+func (m *ivModel) destPath(idx int, from, to string) string {// <<<
+// where the entry of side "from" goes on side "to": the existing path if there is one (it keeps its
+// spelling), otherwise the destination of the parent folder plus the real name of the source
+	E := &(*m.Contents)[idx]
+	if !E.IsMissing[to] {
+		return E.Path[to]
+	}
+	Parent := (*m.Contents)[0].Path[to]
+	if P := m.parentIndex(idx); P != 0 {
+		Parent = m.destPath(P, from, to)
+	}
+	return strings.TrimSuffix(Parent, "/") + "/" + E.RealName[from]
+}// >>>
+
+func (m *ivModel) parentIndex(idx int) int {// <<<
+// the parent folder entry, also for entries that are not visible (m.Parent only knows visible ones)
+	ParentPath := parentPath((*m.Contents)[idx].NormPath)
+	for i := idx - 1; i > 0; i-- { // sorted: the parent comes before its children
+		if (*m.Contents)[i].NormPath == ParentPath {
+			return i
+		}
+	}
+	return 0
+}// >>>
+
+func (m *ivModel) askCopy(cursor int, fromScreen, toScreen string) {// <<<
+// < and >: copies the marked entries of the source side, without marks the entry under the cursor.
+// The direction is the one of the arrow on the screen, the active side does not matter.
+	From, To := dataSide(fromScreen), dataSide(toScreen)
+
+	var Sources []int // entry indices
+	Hidden := 0
+	if len(m.Marks) > 0 {
+		for i := 1; i < len(*m.Contents); i++ {
+			E := &(*m.Contents)[i]
+			if !m.Marks[ivMark{Side: From, Path: E.NormPath}] || E.IsMissing[From] {
+				continue
+			}
+			InMarkedFolder := false
+			for P := parentPath(E.NormPath); P != ""; P = parentPath(P) {
+				if m.Marks[ivMark{Side: From, Path: P}] {
+					InMarkedFolder = true
+					break
+				}
+			}
+			if InMarkedFolder { // copied with the folder
+				continue
+			}
+			Sources = append(Sources, i)
+			if !E.Visible {
+				Hidden++
+			}
+		}
+		if len(Sources) == 0 {
+			m.Message = "nothing marked on the " + fromScreen + " (the marks are on the " + toScreen + ")"
+			return
+		}
+	} else {
+		if (*m.Contents)[cursor].IsMissing[From] {
+			m.Message = "nothing to copy on the " + fromScreen
+			return
+		}
+		Sources = []int{cursor}
+	}
+
+	type Job struct{ Src, Dst string }
+	var Jobs []Job
+	var Stats copyStats
+	for _, idx := range Sources {
+		E := &(*m.Contents)[idx]
+		// without trailing slash: a link to a folder is copied as link
+		J := Job{Src: strings.TrimSuffix(E.Path[From], "/"), Dst: strings.TrimSuffix(m.destPath(idx, From, To), "/")}
+		if Err := countCopy(J.Src, J.Dst, &Stats); Err != nil {
+			m.Message = fmt.Sprintf("can not copy '%s': %v", E.RealName[From], Err)
+			return
+		}
+		Jobs = append(Jobs, J)
+	}
+
+	What := "'" + (*m.Contents)[Sources[0]].RealName[From] + "'"
+	if len(m.Marks) > 0 {
+		What = entries(len(Sources), "marked ")
+	}
+	Question := fmt.Sprintf("copy %s from %s to %s (%s)? y yes   (any other key cancels)", What, fromScreen, toScreen, Stats)
+	if Hidden > 0 { // first, so it is not cut off on narrow screens
+		Question = fmt.Sprintf("WARNING: %d of them not visible with the current filters!   ", Hidden) + Question
+	}
+
+	m.Confirm = &ivConfirm{Question: Question, Action: func() {
+		var Failed int
+		var FirstErr error
+		for k, J := range Jobs {
+			if Err := copyEntry(J.Src, J.Dst); Err != nil {
+				Failed++
+				if FirstErr == nil {
+					FirstErr = Err
+				}
+				continue
+			}
+			delete(m.Marks, ivMark{Side: From, Path: (*m.Contents)[Sources[k]].NormPath}) // done, unmark
+		}
+		m.rescan()
+		if Failed > 0 {
+			m.Message = fmt.Sprintf("copied %d, %d failed: %v", len(Jobs)-Failed, Failed, FirstErr)
+		} else {
+			m.Message = fmt.Sprintf("copied %s to the %s", entries(len(Jobs), ""), toScreen)
 		}
 	}}
 }// >>>

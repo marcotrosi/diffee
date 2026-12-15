@@ -40,10 +40,6 @@ func ivKeys(m *ivModel, keys ...string) {
 	for _, k := range keys {
 		var Msg tea.KeyPressMsg
 		switch k {
-		case "ctrl+d":
-			Msg = tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}
-		case "ctrl+u":
-			Msg = tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}
 		case "space":
 			Msg = tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 		case "backspace":
@@ -145,10 +141,15 @@ func TestInteractiveScrolling(t *testing.T) {
 	if m.Cursor != 0 || m.Offset != 0 {
 		t.Fatalf("g should go to the top, cursor %d offset %d", m.Cursor, m.Offset)
 	}
-	ivKeys(m, "ctrl+d")
+	ivKeys(m, "}")
 	if m.Cursor != 2 {
-		t.Fatalf("ctrl+d should move half a page (2), got %d", m.Cursor)
+		t.Fatalf("} should move half a page down (2), got %d", m.Cursor)
 	}
+	ivKeys(m, "{")
+	if m.Cursor != 0 {
+		t.Fatalf("{ should move half a page up (0), got %d", m.Cursor)
+	}
+	ivKeys(m, "}")
 	ivKeys(m, "k", "k", "k", "k")
 	if m.Cursor != 0 {
 		t.Fatalf("k must not go above the first row, got %d", m.Cursor)
@@ -324,12 +325,12 @@ func TestInteractiveToggleDiffSame(t *testing.T) {
 
 func TestInteractiveToggleOrphanGroup(t *testing.T) {
 	m := ivSetup(t, 80, 30)
-	ivKeys(m, "o", "<")
+	ivKeys(m, "o", "[")
 	if Arg_Orphans || !Arg_LeftOrphans {
-		t.Fatalf("< should replace o")
+		t.Fatalf("[ should replace o")
 	}
 	ivExpect(t, ivRowNames(m), []string{"one/", "potato/", "trouper"})
-	ivKeys(m, ">")
+	ivKeys(m, "]")
 	ivExpect(t, ivRowNames(m), []string{"blub", "super/", "trouper/"})
 }
 
@@ -921,5 +922,170 @@ func TestInteractiveDeleteMarkedHiddenWarning(t *testing.T) {
 	ivKeys(m, "y")
 	if _, Err := os.Stat(Dir + "a/hello.txt"); Err == nil {
 		t.Fatalf("the hidden marked file should be deleted after the warning")
+	}
+}
+
+func ivRead(t *testing.T, path string) string {
+	t.Helper()
+	Data, Err := os.ReadFile(path)
+	if Err != nil {
+		t.Fatal(Err)
+	}
+	return string(Data)
+}
+
+func TestInteractiveCopyFileOverwrites(t *testing.T) {
+	Dir := ivCopyTestdir(t)
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 300, 30)
+	m.moveCursorTo(ivIndexOf(m, "bar"))
+	ivKeys(m, "tab") // the active side does not matter for copying
+	ivKeys(m, ">")
+	if !strings.Contains(ivStatus(m), "copy 'bar' from left to right (1 file, 1 overwritten)? y yes") {
+		t.Fatalf("unexpected question: %q", ivStatus(m))
+	}
+	ivKeys(m, "q") // cancel
+	if ivRead(t, Dir+"b/bar") == ivRead(t, Dir+"a/bar") {
+		t.Fatalf("cancel should not copy")
+	}
+	ivKeys(m, ">", "y")
+	if ivRead(t, Dir+"b/bar") != ivRead(t, Dir+"a/bar") {
+		t.Fatalf("b/bar should have the content of a/bar now")
+	}
+	L, _ := os.Stat(Dir + "a/bar")
+	R, _ := os.Stat(Dir + "b/bar")
+	if !L.ModTime().Equal(R.ModTime()) || L.Mode() != R.Mode() {
+		t.Fatalf("modification time and mode should be kept")
+	}
+	if E := &(*m.Contents)[ivIndexOf(m, "bar")]; E.Differs || m.Message != "copied 1 entry to the right" {
+		t.Fatalf("bar should be the same now: %q", m.Message)
+	}
+}
+
+func TestInteractiveCopyIntoMissingFolder(t *testing.T) {
+	Dir := ivCopyTestdir(t)
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 300, 30)
+	m.jumpTo(ivIndexOf(m, "potato/trouper")) // potato/ only exists on the left
+	if ivCurrentName(m) != "potato/trouper" {
+		t.Fatalf("cursor on %q", ivCurrentName(m))
+	}
+	ivKeys(m, ">", "y")
+	if !exists(Dir + "b/potato/trouper") {
+		t.Fatalf("b/potato/trouper should be created with its folder: %q", m.Message)
+	}
+	if exists(Dir + "b/potato/magic") {
+		t.Fatalf("only trouper should be copied")
+	}
+}
+
+func TestInteractiveCopyFolderMerges(t *testing.T) {
+	Dir := ivCopyTestdir(t)
+	os.WriteFile(Dir+"b/one/two/new.txt", []byte("new"), 0o644)
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 300, 30)
+	m.moveCursorTo(ivIndexOf(m, "one/"))
+	ivKeys(m, "<")
+	if !strings.Contains(ivStatus(m), "copy 'one/' from right to left (") {
+		t.Fatalf("unexpected question: %q", ivStatus(m))
+	}
+	ivKeys(m, "y")
+	if ivRead(t, Dir+"a/one/two/new.txt") != "new" {
+		t.Fatalf("new.txt should be copied into the existing folder")
+	}
+	if !exists(Dir + "a/one/somefile") {
+		t.Fatalf("files only on the left must stay (merge, not mirror)")
+	}
+}
+
+func TestInteractiveCopyKeepsDestinationName(t *testing.T) {
+	Dir := ivCopyTestdir(t)
+	os.WriteFile(Dir+"b/MyFile.txt", []byte("from the right"), 0o644)
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 300, 30)
+	m.moveCursorTo(ivIndexOf(m, "myfile.txt"))
+	ivKeys(m, "<", "y")
+	Names, _ := os.ReadDir(Dir + "a")
+	var Found []string
+	for _, n := range Names {
+		if strings.EqualFold(n.Name(), "myfile.txt") {
+			Found = append(Found, n.Name())
+		}
+	}
+	if len(Found) != 1 || Found[0] != "myfile.txt" || ivRead(t, Dir+"a/myfile.txt") != "from the right" {
+		t.Fatalf("the left file should keep its name and get the content: %v", Found)
+	}
+}
+
+func TestInteractiveCopyDirectionFollowsScreen(t *testing.T) {
+	Dir := ivCopyTestdir(t)
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 300, 30)
+	ivKeys(m, "x") // b is on the left of the screen now
+	m.moveCursorTo(ivIndexOf(m, "bar"))
+	ivKeys(m, ">", "y") // screen left (b) to screen right (a)
+	if ivRead(t, Dir+"a/bar") != ivRead(t, Dir+"b/bar") || ivRead(t, Dir+"a/bar") != "hello world\n" {
+		t.Fatalf("after swapping > should copy b/bar to a/bar")
+	}
+}
+
+func TestInteractiveCopyNothing(t *testing.T) {
+	m := ivSetup(t, 300, 30)
+	m.moveCursorTo(ivIndexOf(m, "blub")) // only on the right
+	ivKeys(m, ">")
+	if m.Confirm != nil || m.Message != "nothing to copy on the left" {
+		t.Fatalf("got %q", m.Message)
+	}
+	// marks only on the left, copying from the right
+	m.moveCursorTo(ivIndexOf(m, "bar"))
+	ivKeys(m, "space", "<")
+	if m.Confirm != nil || m.Message != "nothing marked on the right (the marks are on the left)" {
+		t.Fatalf("got %q", m.Message)
+	}
+}
+
+func TestInteractiveCopyMarked(t *testing.T) {
+	Dir := ivCopyTestdir(t)
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 300, 30)
+	for _, p := range []string{"bar", "hello.txt"} {
+		m.moveCursorTo(ivIndexOf(m, p))
+		ivKeys(m, "space")
+	}
+	ivKeys(m, "d") // hello.txt is the same on both sides: hidden now
+	m.moveCursorTo(ivIndexOf(m, "foo")) // the cursor entry is not copied when there are marks
+	ivKeys(m, ">")
+	if !strings.HasPrefix(ivStatus(m), "WARNING: 1 of them not visible with the current filters!   copy 2 marked entries from left to right (2 files, 2 overwritten)?") {
+		t.Fatalf("unexpected question: %q", ivStatus(m))
+	}
+	FooBefore := ivRead(t, Dir+"b/foo")
+	ivKeys(m, "y")
+	if ivRead(t, Dir+"b/bar") != ivRead(t, Dir+"a/bar") || ivRead(t, Dir+"b/foo") != FooBefore {
+		t.Fatalf("only the marked entries should be copied")
+	}
+	if len(m.Marks) != 0 || m.Message != "copied 2 entries to the right" {
+		t.Fatalf("copied entries should be unmarked: %v %q", m.Marks, m.Message)
+	}
+}
+
+func TestCopyEntrySymlinkAsLink(t *testing.T) {
+	Dir := t.TempDir()
+	os.Mkdir(Dir+"/target", 0o755)
+	os.WriteFile(Dir+"/target/f", []byte("x"), 0o644)
+	os.Mkdir(Dir+"/src", 0o755)
+	if Err := os.Symlink("../target", Dir+"/src/link"); Err != nil {
+		t.Skip(Err)
+	}
+	if Err := copyEntry(Dir+"/src", Dir+"/dst"); Err != nil {
+		t.Fatal(Err)
+	}
+	Info, Err := os.Lstat(Dir + "/dst/link")
+	if Err != nil || Info.Mode()&fs.ModeSymlink == 0 {
+		t.Fatalf("the link should be copied as link")
+	}
+	if Target, _ := os.Readlink(Dir + "/dst/link"); Target != "../target" {
+		t.Fatalf("got link target %q", Target)
+	}
+}
+
+func TestCopyEntryNotIntoItself(t *testing.T) {
+	Dir := t.TempDir()
+	os.MkdirAll(Dir+"/a/b", 0o755)
+	if Err := copyEntry(Dir+"/a", Dir+"/a/b/a"); Err == nil {
+		t.Fatalf("copying a folder into itself should fail")
 	}
 }
