@@ -44,6 +44,12 @@ func ivKeys(m *ivModel, keys ...string) {
 			Msg = tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}
 		case "ctrl+u":
 			Msg = tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}
+		case "space":
+			Msg = tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+		case "backspace":
+			Msg = tea.KeyPressMsg{Code: tea.KeyBackspace}
+		case "tab":
+			Msg = tea.KeyPressMsg{Code: tea.KeyTab}
 		default:
 			Msg = tea.KeyPressMsg{Code: rune(k[0]), Text: k}
 		}
@@ -794,5 +800,126 @@ func TestInteractiveDeleteSymlinkFolderKeepsTarget(t *testing.T) {
 	}
 	if _, Err := os.Stat(Target + "/keep.txt"); Err != nil {
 		t.Fatalf("the target of the link must not be touched")
+	}
+}
+
+func TestInteractiveMarkAndUnmark(t *testing.T) {
+	m := ivSetup(t, 100, 30)
+	m.moveCursorTo(ivIndexOf(m, "bar"))
+	ivKeys(m, "space")
+	if !m.isMarked(ivIndexOf(m, "bar"), "left") || m.isMarked(ivIndexOf(m, "bar"), "right") {
+		t.Fatalf("space should mark bar on the active (left) side only")
+	}
+	if ivCurrentName(m) != "blub" {
+		t.Fatalf("space should move down, cursor on %q", ivCurrentName(m))
+	}
+	// blub is missing on the left: nothing to mark, the cursor stays
+	ivKeys(m, "space")
+	if m.Message != "nothing to mark on the left" || ivCurrentName(m) != "blub" {
+		t.Fatalf("got %q, cursor %q", m.Message, ivCurrentName(m))
+	}
+	// the marker is visible without colors, also on the cursor line
+	if Line := ivScreen(m)[1]; !strings.HasPrefix(Line, "├── ● bar") {
+		t.Fatalf("expected the mark symbol: %q", Line)
+	}
+	m.moveCursorTo(ivIndexOf(m, "bar"))
+	if Line := ivScreen(m)[1]; !strings.HasPrefix(Line, "├── ● bar") {
+		t.Fatalf("expected the mark symbol on the cursor line: %q", Line)
+	}
+	Screen := ivScreen(m)
+	if !strings.Contains(Screen[len(Screen)-2], "1 marked") {
+		t.Fatalf("the flags line should show the number of marks: %q", Screen[len(Screen)-2])
+	}
+	ivKeys(m, "space") // unmark
+	if len(m.Marks) != 0 {
+		t.Fatalf("space again should unmark")
+	}
+}
+
+func TestInteractiveMarkColorKeepsForeground(t *testing.T) {
+	m := ivSetup(t, 100, 30)
+	ivKeys(m, "C") // colors on
+	Bar := ivIndexOf(m, "bar")
+	m.moveCursorTo(Bar)
+	ivKeys(m, "space")
+	Want := StyleMark.Render(ivMarkSymbol) + StyleDiff.Render("bar")
+	if Cell := m.renderCell(ivRow{Index: Bar}, "left", false, false, 50); !strings.Contains(Cell, Want) {
+		t.Fatalf("marked bar should have a red dot and keep its differs color: %q", Cell)
+	}
+}
+
+func TestInteractiveMarksSurviveAndClear(t *testing.T) {
+	m := ivSetup(t, 100, 30)
+	m.moveCursorTo(ivIndexOf(m, "bar"))
+	ivKeys(m, "space", "tab")
+	m.moveCursorTo(ivIndexOf(m, "blub"))
+	ivKeys(m, "space")
+	ivKeys(m, "x", "d", "m", "0", "r") // swap, filters, reset, rescan
+	if len(m.Marks) != 2 || !m.isMarked(ivIndexOf(m, "bar"), "left") || !m.isMarked(ivIndexOf(m, "blub"), "right") {
+		t.Fatalf("marks should survive swap, filters and rescan: %v", m.Marks)
+	}
+	ivKeys(m, "backspace")
+	if len(m.Marks) != 0 || m.Message != "2 marks removed" {
+		t.Fatalf("backspace should remove all marks: %q", m.Message)
+	}
+	ivKeys(m, "backspace")
+	if m.Message != "no marks" {
+		t.Fatalf("got %q", m.Message)
+	}
+}
+
+func TestInteractiveDeleteMarked(t *testing.T) {
+	Dir := ivCopyTestdir(t)
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 300, 30)
+	m.jumpTo(ivIndexOf(m, "one/somefile"))
+	// left: one/ and one/somefile (inside the marked folder, deleted once), right: blub
+	for _, p := range []string{"one/", "one/somefile"} {
+		m.moveCursorTo(ivIndexOf(m, p))
+		ivKeys(m, "space")
+	}
+	ivKeys(m, "tab")
+	m.moveCursorTo(ivIndexOf(m, "blub"))
+	ivKeys(m, "space")
+	ivKeys(m, "d") // only differences: hello.txt etc. hidden, but none of them is marked
+	ivKeys(m, "D")
+	Files, Folders, _ := countFolderContents(Dir + "a/one")
+	Want := fmt.Sprintf("delete 2 marked entries (1 left, 1 right, folders with %s and %s inside)? y yes", plural(Files, "file"), plural(Folders, "folder"))
+	if !strings.Contains(ivStatus(m), Want) || strings.Contains(ivStatus(m), "WARNING") {
+		t.Fatalf("want %q in %q", Want, ivStatus(m))
+	}
+	ivKeys(m, "n")
+	if _, Err := os.Stat(Dir + "a/one"); Err != nil || len(m.Marks) != 3 {
+		t.Fatalf("cancel should delete nothing and keep the marks")
+	}
+	ivKeys(m, "D", "y")
+	for _, p := range []string{"a/one", "b/blub"} {
+		if _, Err := os.Stat(Dir + p); Err == nil {
+			t.Fatalf("%s should be deleted", p)
+		}
+	}
+	if _, Err := os.Stat(Dir + "b/one"); Err != nil {
+		t.Fatalf("b/one must not be touched")
+	}
+	if len(m.Marks) != 0 || m.Message != "deleted 2 entries" {
+		t.Fatalf("marks of deleted entries should be gone: %v %q", m.Marks, m.Message)
+	}
+}
+
+func TestInteractiveDeleteMarkedHiddenWarning(t *testing.T) {
+	Dir := ivCopyTestdir(t)
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 300, 30)
+	m.moveCursorTo(ivIndexOf(m, "hello.txt")) // same on both sides
+	ivKeys(m, "space")
+	ivKeys(m, "d") // hello.txt is hidden now
+	if ivHasRow(m, "hello.txt") {
+		t.Fatalf("hello.txt should be hidden with d")
+	}
+	ivKeys(m, "D")
+	if !strings.HasPrefix(ivStatus(m), "WARNING: 1 of them not visible with the current filters!") {
+		t.Fatalf("the warning should come first: %q", ivStatus(m))
+	}
+	ivKeys(m, "y")
+	if _, Err := os.Stat(Dir + "a/hello.txt"); Err == nil {
+		t.Fatalf("the hidden marked file should be deleted after the warning")
 	}
 }

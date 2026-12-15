@@ -35,6 +35,12 @@ type ivDiffDoneMsg struct {
 	Err   error // error of the command, nil if it exited with 0
 }
 
+// ivMark is a marked entry on one side ("left"/"right" of the data, not of the screen)
+type ivMark struct {
+	Side string
+	Path string // NormPath
+}
+
 // ivConfirm is a question that waits for y
 type ivConfirm struct {
 	Question string
@@ -69,6 +75,7 @@ type ivModel struct {
 	ShowHelp bool          // the help screen is shown instead of the trees
 	ActiveRight bool       // the right half of the cursor line is active (screen side, not swapped), changed only with tab
 	Confirm  *ivConfirm    // a question in the status line, y runs the action, any other key cancels
+	Marks    map[ivMark]bool // marked entries, by data side and path, so they survive swapping, filters and rescans
 
 	Start          ivSettings // settings at the start, restored with the 0 key
 	ContentLevel   int        // file contents compared: 0 not yet, 1 differs or not, 2 also the position of the first difference
@@ -86,8 +93,11 @@ const (
 var (
 	StyleCursor         = lipgloss.NewStyle().Reverse(true)   // active half of the cursor line
 	StyleCursorInactive = lipgloss.NewStyle().Underline(true) // other half
-	StyleStatus = lipgloss.NewStyle().Reverse(true)
+	StyleStatus         = lipgloss.NewStyle().Reverse(true)
+	StyleMark           = lipgloss.NewStyle().Foreground(lipgloss.Color("9")) // the dot in front of marked names
 )
+
+const ivMarkSymbol = "● " // in front of marked names, also visible without colors and on the cursor line
 
 var ivHelpText = []string{
 	"navigation",
@@ -104,7 +114,10 @@ var ivHelpText = []string{
 	"  tab           switch the active side of the cursor line",
 	"",
 	"file actions (always ask first, y confirms, any other key cancels)",
-	"  D             delete the entry on the active side, folders with everything in them",
+	"  space         mark / unmark the entry on the active side and move down",
+	"  backspace     remove all marks",
+	"  D             delete the marked entries, without marks the entry on the active side",
+	"                (folders with everything in them)",
 	"",
 	"filters (toggle, same letters as the command line options)",
 	"  d / m         only different / only same",
@@ -228,6 +241,7 @@ func (m *ivModel) loadMissingData() {// <<<
 func (m *ivModel) refresh() {// <<<
 // after a setting changed: select again and rebuild everything that depends on it
 	m.loadMissingData()
+	m.pruneMarks()
 	selectEntries(m.Contents)
 	m.buildTree()
 	m.findTargets()
@@ -512,7 +526,21 @@ func (m *ivModel) update(msg tea.Msg) tea.Cmd {// <<<
 		case "tab":
 			m.ActiveRight = !m.ActiveRight
 		case "D":
-			m.askDelete(Current)
+			if len(m.Marks) > 0 {
+				m.askDeleteMarked()
+			} else {
+				m.askDelete(Current)
+			}
+		case "space":
+			m.toggleMark(Current)
+		case "backspace":
+			switch N := len(m.Marks); N {
+			case 0:
+				m.Message = "no marks"
+			default:
+				m.Marks = nil
+				m.Message = plural(N, "mark") + " removed"
+			}
 		case "l", "right": // open a folder, or go to the first child of an open folder
 			if m.hasChildren(Current) {
 				if !m.Expanded[Current] {
@@ -777,18 +805,33 @@ func (m *ivModel) renderCell(row ivRow, side string, selected bool, active bool,
 		if E.IsMissing[side] {
 			Name = strings.Repeat("░", len(E.Name))
 		}
+		if m.isMarked(row.Index, side) {
+			Name = ivMarkSymbol + Name
+		}
 		Text := fitWidth(row.Prefix+Marker+Name+infoText(E, side), W)
 		if active {
 			return StyleCursor.Render(Text)
 		}
 		return StyleCursorInactive.Render(Text)
 	}
+	if E.IsMissing[side] {
+		return fitWidth(row.Prefix+Marker+decorateText(E, side), W)
+	}
+
+	Style := entryStyle(E, side)
 	if E.IsDir && !E.IsOrphan["left"] && !E.IsOrphan["right"] && m.DiffsIn[row.Index] > 0 {
 		// differences inside (what n/N jumps to with the current filters): the "differs" color,
 		// open or closed, it wins over the case color, orphan folders keep their own color
-		return fitWidth(row.Prefix+Marker+StyleDiff.Render(E.RealName[side]), W)
+		Style = StyleDiff
 	}
-	return fitWidth(row.Prefix+Marker+decorateText(E, side), W)
+	Mark := ""
+	if m.isMarked(row.Index, side) {
+		Mark = ivMarkSymbol
+		if ColorOn {
+			Mark = StyleMark.Render(ivMarkSymbol)
+		}
+	}
+	return fitWidth(row.Prefix+Marker+Mark+Style.Render(E.RealName[side])+infoText(E, side), W)
 }// >>>
 
 func (m *ivModel) View() tea.View {// <<<
@@ -836,6 +879,9 @@ func (m *ivModel) View() tea.View {// <<<
 
 	// flags line: current settings
 	Compare := "compare: " + compareModeName() + " "
+	if N := len(m.Marks); N > 0 {
+		Compare = fmt.Sprintf("%d marked   ", N) + Compare
+	}
 	Flags   := " flags: " + m.currentFlags()
 	Flags    = fitWidth(Flags, max(m.Width-ansi.StringWidth(Compare), 0))
 	Lines = append(Lines, fitWidth(Flags+Compare, m.Width))
@@ -966,6 +1012,7 @@ func (m *ivModel) rescan() {// <<<
 		}
 	}
 
+	m.pruneMarks()
 	selectEntries(m.Contents)
 	m.buildTree()
 	m.findTargets()
@@ -991,6 +1038,13 @@ func plural(n int, word string) string {// <<<
 		return fmt.Sprintf("1 %s", word)
 	}
 	return fmt.Sprintf("%d %ss", n, word)
+}// >>>
+
+func entries(n int, adjective string) string {// <<<
+	if n == 1 {
+		return "1 " + adjective + "entry"
+	}
+	return fmt.Sprintf("%d %sentries", n, adjective)
 }// >>>
 
 func countFolderContents(path string) (int, int, error) {// <<<
@@ -1053,6 +1107,149 @@ func (m *ivModel) askDelete(idx int) {// <<<
 			m.Message = fmt.Sprintf("delete failed: %v", Err)
 		} else {
 			m.Message = fmt.Sprintf("deleted '%s' on the %s", Name, ScreenSide)
+		}
+	}}
+}// >>>
+
+func (m *ivModel) isMarked(idx int, side string) bool {// <<<
+	return m.Marks[ivMark{Side: side, Path: (*m.Contents)[idx].NormPath}]
+}// >>>
+
+func (m *ivModel) toggleMark(idx int) {// <<<
+// space: marks/unmarks the entry on the active side and moves down
+	E := &(*m.Contents)[idx]
+	Side, ScreenSide := m.activeSide()
+	if E.IsMissing[Side] {
+		m.Message = "nothing to mark on the " + ScreenSide
+		return
+	}
+	Mark := ivMark{Side: Side, Path: E.NormPath}
+	if m.Marks[Mark] {
+		delete(m.Marks, Mark)
+	} else {
+		if m.Marks == nil {
+			m.Marks = make(map[ivMark]bool)
+		}
+		m.Marks[Mark] = true
+	}
+	m.Cursor++
+}// >>>
+
+func (m *ivModel) pruneMarks() {// <<<
+// removes marks of entries that do not exist anymore (deleted, rescanned)
+	if len(m.Marks) == 0 {
+		return
+	}
+	IndexOf := make(map[string]int)
+	for i := 1; i < len(*m.Contents); i++ {
+		IndexOf[(*m.Contents)[i].NormPath] = i
+	}
+	for Mark := range m.Marks {
+		idx, Found := IndexOf[Mark.Path]
+		if !Found || (*m.Contents)[idx].IsMissing[Mark.Side] {
+			delete(m.Marks, Mark)
+		}
+	}
+}// >>>
+
+func (m *ivModel) askDeleteMarked() {// <<<
+// D with marks: one question for all marked entries. Entries inside a marked folder on the same
+// side are deleted with the folder. Marks hidden by filters are deleted too, the question warns first.
+	IndexOf := make(map[string]int)
+	for i := 1; i < len(*m.Contents); i++ {
+		IndexOf[(*m.Contents)[i].NormPath] = i
+	}
+
+	type Target struct {
+		Path  string
+		IsDir bool
+		Side  string
+	}
+	var Targets []Target
+	var Left, Right, Hidden, Files, Folders int
+
+	for Mark := range m.Marks {
+		idx, Found := IndexOf[Mark.Path]
+		if !Found {
+			continue
+		}
+		E := &(*m.Contents)[idx]
+		if E.IsMissing[Mark.Side] {
+			continue
+		}
+		InMarkedFolder := false
+		for P := parentPath(Mark.Path); P != ""; P = parentPath(P) {
+			if m.Marks[ivMark{Side: Mark.Side, Path: P}] {
+				InMarkedFolder = true
+				break
+			}
+		}
+		if InMarkedFolder {
+			continue
+		}
+
+		Path := strings.TrimSuffix(E.Path[Mark.Side], "/") // a symlink is removed as link
+		Targets = append(Targets, Target{Path: Path, IsDir: E.IsDir, Side: Mark.Side})
+		if Mark.Side == "left" {
+			Left++
+		} else {
+			Right++
+		}
+		if !E.Visible {
+			Hidden++
+		}
+		if E.IsDir {
+			Fi, Fo, Err := countFolderContents(Path)
+			if Err != nil {
+				m.Message = fmt.Sprintf("can not read '%s': %v", E.RealName[Mark.Side], Err)
+				return
+			}
+			Files, Folders = Files+Fi, Folders+Fo
+		}
+	}
+	if len(Targets) == 0 {
+		m.Message = "nothing to delete"
+		return
+	}
+
+	// left/right as shown on the screen
+	ScreenLeft, ScreenRight := Left, Right
+	if Arg_Swap {
+		ScreenLeft, ScreenRight = Right, Left
+	}
+	// the warning first, so it is not cut off on narrow screens
+	Question := "delete " + entries(len(Targets), "marked ")
+	if Hidden > 0 {
+		Question = fmt.Sprintf("WARNING: %d of them not visible with the current filters!   ", Hidden) + Question
+	}
+	Question += fmt.Sprintf(" (%d left, %d right", ScreenLeft, ScreenRight)
+	if Files+Folders > 0 {
+		Question += fmt.Sprintf(", folders with %s and %s inside", plural(Files, "file"), plural(Folders, "folder"))
+	}
+	Question += ")? y yes   (any other key cancels)"
+
+	m.Confirm = &ivConfirm{Question: Question, Action: func() {
+		var Failed int
+		var FirstErr error
+		for _, T := range Targets {
+			var Err error
+			if T.IsDir {
+				Err = os.RemoveAll(T.Path)
+			} else {
+				Err = os.Remove(T.Path)
+			}
+			if Err != nil {
+				Failed++
+				if FirstErr == nil {
+					FirstErr = Err
+				}
+			}
+		}
+		m.rescan() // also removes the marks of the deleted entries
+		if Failed > 0 {
+			m.Message = fmt.Sprintf("deleted %d, %d failed: %v", len(Targets)-Failed, Failed, FirstErr)
+		} else {
+			m.Message = "deleted " + entries(len(Targets), "")
 		}
 	}}
 }// >>>

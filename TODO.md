@@ -52,7 +52,9 @@
     - later: a config file for the diff tool, `enter` on folders ("compare to"/"set as root")
     - more file actions with upper case keys against accidental presses, with confirmation: `C` copy, `P` paste
       (copy not decided yet: from the active side, or `<`/`>`; key conflict: `C` colors on/off needs a new key)
-    - later: mark several entries and delete them at once, a read-only flag, delete to trash
+    - done: `space` marks/unmarks the entry on the active side and moves down, `backspace` removes all marks,
+      `D` deletes all marks (also those hidden by filters, the question warns first), marks survive swap/filters/rescan
+    - later: a key to mark all differences/visible entries on the active side, a read-only flag, delete to trash
     - rescan only the affected folder after delete (now the whole tree)
     - compare to, set as root, exclude
     - done: `--info` in the cursor line, details of the entry under the cursor in the status line
