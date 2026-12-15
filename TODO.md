@@ -1,5 +1,29 @@
 # ToDo
 
+## Overview
+
+1. regex command line (`:e`/`:i`)
+2. improve the status line
+3. mark all differences/visible entries by key
+4. mirror a folder (copy plus delete extra files)
+5. `P` paste
+6. warnings on/off (`w`)
+7. read-only flag
+8. configurable remove tool, `rm` by default (alternatives already cover the trash)
+9. rescan only the affected folder after copy/delete
+10. content comparison in the background with progress
+11. enter on folders (compare to, set as root)
+12. config file for the diff tool
+13. fix symlinks to folders (bug)
+14. performance (measure, `WalkDir`, parallel scan/compare)
+15. windows support
+16. read a side from a path list file
+17. `--respect-gitignore`
+18. diff report (html, pdf)
+19. config file/env vars for default flags and colors
+20. big depths that don't fit on screen
+21. update the demo (png/mp4), needed before the next release
+
 ## Improvements
 - bug: symlinks to folders are scanned as files, then seen as folders when compared, so they show as missing on both
   sides (`░░░░` left and right) and `-p` prints them as a pair; decide: follow them (like `cp -L`), or show them as

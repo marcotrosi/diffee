@@ -1,3 +1,7 @@
+# runs the commands of the demo recording, call it from anywhere: ./demo/demo.sh
+# needs: diffee (the current version) and pv in the PATH
+cd "$(dirname "$0")" || exit 1
+
 type_and_run_all() {
   local cmds=("$@")
   for cmd in "${cmds[@]}"; do
@@ -12,11 +16,12 @@ type_and_run_all() {
 }
 
 commands=(
-  "diffee left right"
-  "diffee left right --content --info"
-  "diffee left right --size --info --hide-empty-folders"
-  "diffee left right --plain --files --left-orphans --single-quotes"
-  "diffee left right --plain --files --right-orphans --swap --double-quotes"
+  "diffee left right --same"
+  "diffee left right --diff"
+  "diffee left right --content --info --swap"
+  "diffee left right --size --info --files --no-orphans"
+  "diffee left right --orphans"
+  "diffee left right --plain --files --right-orphans --swap --single-quotes | xargs -L 1 echo cp"
 )
 
 type_and_run_all "${commands[@]}"
