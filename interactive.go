@@ -55,6 +55,8 @@ type ivModel struct {
 	Height   int
 	TreePos  map[int]int   // entry index -> position in the fully opened tree (depth first), used by n/N
 	Targets  []int         // entry indices to jump to with n/N, in tree order, see isJumpTarget()
+	DiffsIn  map[int]int   // folder index -> number of jump targets below it, shown in the status line
+	OffsetTried map[int]bool // files whose first difference was looked up for the status line
 	Message  string        // shown in the status line until the next key
 	ShowHelp bool          // the help screen is shown instead of the trees
 
@@ -242,6 +244,7 @@ func (m *ivModel) findTargets() {// <<<
 // The contents of an orphan folder are not visited, the folder itself is the target.
 	m.TreePos = make(map[int]int)
 	m.Targets = m.Targets[:0]
+	m.DiffsIn = make(map[int]int)
 
 	var walk func(idx int)
 	walk = func(idx int) {
@@ -250,6 +253,9 @@ func (m *ivModel) findTargets() {// <<<
 			E := &(*m.Contents)[c]
 			if isJumpTarget(E) {
 				m.Targets = append(m.Targets, c)
+				for P := m.Parent[c]; P != 0; P = m.Parent[P] {
+					m.DiffsIn[P]++
+				}
 			}
 			if !(E.IsDir && (E.IsOrphan["left"] || E.IsOrphan["right"])) {
 				walk(c)
@@ -401,6 +407,12 @@ func (m *ivModel) Init() tea.Cmd {// <<<
 }// >>>
 
 func (m *ivModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {// <<<
+	Cmd := m.update(msg)
+	m.loadCursorOffset() // after every change, the cursor may be on another file now
+	return m, Cmd
+}// >>>
+
+func (m *ivModel) update(msg tea.Msg) tea.Cmd {// <<<
 	switch msg := msg.(type) {
 
 	case tea.WindowSizeMsg:
@@ -423,21 +435,21 @@ func (m *ivModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {// <<<
 		Key := msg.String()
 
 		if Key == "q" || Key == "ctrl+c" {
-			return m, tea.Quit
+			return tea.Quit
 		}
 		if m.ShowHelp { // any key closes the help
 			m.ShowHelp = false
-			return m, nil
+			return nil
 		}
 		if Key == "?" {
 			m.ShowHelp = true
-			return m, nil
+			return nil
 		}
 		if m.handleSettingKey(Key) {
-			return m, nil
+			return nil
 		}
 		if len(m.Rows) == 0 {
-			return m, nil
+			return nil
 		}
 
 		Half := max(m.treeHeight()/2, 1)
@@ -466,7 +478,7 @@ func (m *ivModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {// <<<
 			m.jumpDiff(false)
 		case "enter": // open the file pair in the diff tool, nothing on folders for now
 			if !(*m.Contents)[Current].IsDir {
-				return m, m.openDiff(Current)
+				return m.openDiff(Current)
 			}
 		case "r":
 			m.rescan()
@@ -508,7 +520,92 @@ func (m *ivModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {// <<<
 		m.clampCursor()
 	}
 
-	return m, nil
+	return nil
+}// >>>
+
+func (m *ivModel) loadCursorOffset() {// <<<
+// the position of the first difference of the file under the cursor, for the status line.
+// Only when the contents were compared, it reads one file pair up to the first difference.
+	if len(m.Rows) == 0 || m.ContentLevel == 0 {
+		return
+	}
+	idx := m.Rows[m.Cursor].Index
+	E := &(*m.Contents)[idx]
+	if E.IsDir || !E.IsDiff || E.DiffOffset > 0 || E.IsMissing["left"] || E.IsMissing["right"] || m.OffsetTried[idx] {
+		return
+	}
+	if m.OffsetTried == nil {
+		m.OffsetTried = make(map[int]bool)
+	}
+	m.OffsetTried[idx] = true // not again, e.g. if a file can not be read
+	_, E.DiffOffset = compareFiles(E.Path["left"], E.Path["right"], E.Size["left"], E.Size["right"], true)
+}// >>>
+
+func (m *ivModel) cursorDetails() string {// <<<
+// details of the entry under the cursor for the status line, both sides as shown on the screen
+	if len(m.Rows) == 0 {
+		return ""
+	}
+	E := &(*m.Contents)[m.Rows[m.Cursor].Index]
+	LeftSide, RightSide := "left", "right"
+	if Arg_Swap {
+		LeftSide, RightSide = RightSide, LeftSide
+	}
+	Short := map[string]string{LeftSide: "L", RightSide: "R"}
+
+	Name := E.RealName[LeftSide] // as on disk, both names are on the screen anyway if they differ in case
+	if E.IsMissing[LeftSide] {
+		Name = E.RealName[RightSide]
+	}
+	var Parts []string
+
+	if E.IsDir {
+		switch {
+		case E.IsOrphan[LeftSide]:
+			Parts = append(Parts, "only left")
+		case E.IsOrphan[RightSide]:
+			Parts = append(Parts, "only right")
+		default:
+			if Arg_CaseSensitive && E.IsCaseDiff {
+				Parts = append(Parts, "name differs in case")
+			}
+			switch N := m.DiffsIn[m.Rows[m.Cursor].Index]; N {
+			case 0:
+				Parts = append(Parts, "no differences inside")
+			case 1:
+				Parts = append(Parts, "1 difference inside")
+			default:
+				Parts = append(Parts, fmt.Sprintf("%d differences inside", N))
+			}
+		}
+		return Name + "   " + strings.Join(Parts, "   ")
+	}
+
+	fileInfo := func(side string) string {
+		return fmt.Sprintf("%d B  %s", E.Size[side], E.ModTime[side].Format("2006-01-02 15:04:05"))
+	}
+	switch {
+	case E.IsOrphan[LeftSide]:
+		Parts = append(Parts, "only left", fileInfo(LeftSide))
+	case E.IsOrphan[RightSide]:
+		Parts = append(Parts, "only right", fileInfo(RightSide))
+	default:
+		Parts = append(Parts, Short[LeftSide]+": "+fileInfo(LeftSide), Short[RightSide]+": "+fileInfo(RightSide))
+		if Arg_CaseSensitive && E.IsCaseDiff {
+			Parts = append(Parts, "name differs in case")
+		}
+		if m.ContentLevel > 0 { // content known
+			switch {
+			case !E.IsDiff:
+				Parts = append(Parts, "same content")
+			case E.DiffOffset > 0:
+				Parts = append(Parts, fmt.Sprintf("differs at byte %d", E.DiffOffset))
+			default:
+				Parts = append(Parts, "content differs")
+			}
+		}
+	}
+	return Name + "   " + strings.Join(Parts, "   ")
 }// >>>
 
 func (m *ivModel) handleSettingKey(key string) bool {// <<<
@@ -650,7 +747,7 @@ func (m *ivModel) renderCell(row ivRow, side string, selected bool, W int) strin
 		if E.IsMissing[side] {
 			Name = strings.Repeat("░", len(E.Name))
 		}
-		return StyleCursor.Render(fitWidth(row.Prefix+Marker+Name, W))
+		return StyleCursor.Render(fitWidth(row.Prefix+Marker+Name+infoText(E, side), W))
 	}
 	return fitWidth(row.Prefix+Marker+decorateText(E, side), W)
 }// >>>
@@ -709,13 +806,15 @@ func (m *ivModel) View() tea.View {// <<<
 	if len(m.Rows) > 0 {
 		Position = fmt.Sprintf("%d/%d", m.Cursor+1, len(m.Rows))
 	}
-	Status := fmt.Sprintf(" %s   n/N next/prev diff   enter diff tool   r rescan   ? help   q quit", Position)
+	Status := fmt.Sprintf(" %s   %s", Position, m.cursorDetails())
 	if m.ShowHelp {
 		Status = " any key closes the help"
 	} else if m.Message != "" {
 		Status = fmt.Sprintf(" %s   %s", Position, m.Message)
 	}
-	Lines = append(Lines, StyleStatus.Render(fitWidth(Status, m.Width)))
+	Help  := "? help "
+	Status = fitWidth(Status, max(m.Width-ansi.StringWidth(Help), 0))
+	Lines = append(Lines, StyleStatus.Render(fitWidth(Status+Help, m.Width)))
 
 	View := tea.NewView(strings.Join(Lines, "\n"))
 	View.AltScreen = true // own screen, the terminal content is restored on exit
@@ -778,6 +877,7 @@ func (m *ivModel) rereadEntry(idx int) {// <<<
 	}
 	Pair.Left, Pair.Right = relative("left"), relative("right")
 	*E = makeEntry(Root["left"], Root["right"], Pair)
+	delete(m.OffsetTried, idx) // the content may have changed
 	m.refresh()
 }// >>>
 
@@ -802,6 +902,7 @@ func (m *ivModel) rescan() {// <<<
 	getUnionSetOfDirContents(Root["left"], Root["right"], &Paths)
 	getDirContentInformation(Root["left"], Root["right"], &Paths, &Entries)
 	*m.Contents = Entries
+	m.OffsetTried = nil // indices changed
 
 	// what getDirContentInformation loaded with the current settings
 	m.ContentLevel = 0

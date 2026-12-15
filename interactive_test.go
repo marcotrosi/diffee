@@ -603,3 +603,68 @@ func TestInteractiveRescan(t *testing.T) {
 		t.Fatalf("expected a message")
 	}
 }
+
+func ivStatus(m *ivModel) string {
+	Screen := ivScreen(m)
+	return strings.TrimSpace(Screen[len(Screen)-1])
+}
+
+func TestInteractiveCursorLineShowsInfo(t *testing.T) {
+	Arg_Info = true
+	m := ivSetup(t, 100, 30)
+	m.moveCursorTo(ivIndexOf(m, "bar"))
+	Line := ivScreen(m)[1]
+	if !strings.Contains(Line, "bar (differs at byte 1)") {
+		t.Fatalf("the cursor line should show the info: %q", Line)
+	}
+}
+
+func TestInteractiveStatusDetails(t *testing.T) {
+	m := ivSetup(t, 160, 30)
+	for _, c := range []struct{ Path, Want string }{
+		{"bar", "differs at byte 1"},
+		{"hello.txt", "same content"},
+		{"blub", "only right"},
+		{"one/", "one/   1 difference inside"},
+		{"potato/", "potato/   only left"},
+		{"myfile.txt", "myfile.txt   L: "},
+	} {
+		m.jumpTo(ivIndexOf(m, c.Path))
+		m.Update(nil) // runs the offset loader like after a key
+		t.Logf("%-12s %s", c.Path, ivStatus(m))
+		if !strings.Contains(ivStatus(m), c.Want) {
+			t.Errorf("%s: status should contain %q: %q", c.Path, c.Want, ivStatus(m))
+		}
+	}
+	// the offset was only loaded for the file under the cursor
+	if (*m.Contents)[ivIndexOf(m, "foo")].DiffOffset != 0 && !m.OffsetTried[ivIndexOf(m, "foo")] {
+		t.Errorf("foo was never under the cursor")
+	}
+}
+
+func TestInteractiveStatusSizeModeNoContent(t *testing.T) {
+	Arg_Size = true
+	m := ivSetup(t, 160, 30)
+	m.moveCursorTo(ivIndexOf(m, "bar"))
+	m.Update(nil)
+	if S := ivStatus(m); strings.Contains(S, "content") || strings.Contains(S, "differs at") {
+		t.Fatalf("with -s the content is not known and should not be shown: %q", S)
+	}
+}
+
+func TestInteractiveStatusFolderCount(t *testing.T) {
+	m := ivSetup(t, 160, 30)
+	One := ivIndexOf(m, "one/")
+	N := 0
+	for _, tg := range m.Targets {
+		for P := m.Parent[tg]; P != 0; P = m.Parent[P] {
+			if P == One {
+				N++
+			}
+		}
+	}
+	m.moveCursorTo(One)
+	if Want := fmt.Sprintf("%d difference", N); N == 0 || !strings.Contains(ivStatus(m), Want) {
+		t.Fatalf("want %q in %q", Want, ivStatus(m))
+	}
+}

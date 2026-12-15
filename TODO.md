@@ -52,5 +52,5 @@
       `C` copy, `D` delete, `P` paste, `<`/`>` copy to left/right
       (key conflicts: `C` colors on/off and `<`/`>` left/right orphans need new keys then)
     - compare to, set as root, exclude
-    - show `--info` in the cursor line
+    - done: `--info` in the cursor line, details of the entry under the cursor in the status line
     - content comparison runs before the screen opens, big projects need it in the background with progress

@@ -591,51 +591,54 @@ func makeEntry(leftroot string, rightroot string, Pair PathPair) Entry {// <<<
 	return NewEntry
 }// >>>
 
+func entryStyle(entry *Entry, side string) lipgloss.Style {// <<<
+// the color of the name: orphan, case, or the result of the size/time/content comparison
+	if (*entry).IsMissing[side] {
+		return StyleMissing
+	}
+	if (*entry).IsOrphan[side] {
+		return StyleOrphan
+	}
+
+	var Style lipgloss.Style = lipgloss.NewStyle()
+	if Arg_CaseSensitive && (*entry).IsCaseDiff { // can be overruled by the comparison styles below
+		Style = StyleCase
+	}
+
+	if Arg_Size && (*entry).SizeDiff[side] != SameSize {
+		Style = sizeStyle((*entry).SizeDiff[side])
+	} else if Arg_Time && (*entry).TimeDiff[side] != SameTime {
+		Style = timeStyle((*entry).TimeDiff[side])
+	} else if showContentDiff() && (*entry).IsDiff {
+		Style = StyleDiff
+	}
+	return Style
+}// >>>
+
+func infoText(entry *Entry, side string) string {// <<<
+// the text behind the name with --info, e.g. " (12 bytes)", empty if there is nothing to show
+	if !Arg_Info || (*entry).IsMissing[side] || (*entry).IsOrphan[side] {
+		return ""
+	}
+
+	if Arg_Size && (*entry).SizeDiff[side] != SameSize {
+		return " (" + strconv.FormatInt(int64((*entry).Size[side]), 10) + " bytes)"
+	}
+	if Arg_Time && (*entry).TimeDiff[side] != SameTime {
+		return " (" + (*entry).ModTime[side].Format(time.RFC3339) + ")"
+	}
+	if !Arg_Size && !Arg_Time && showContentDiff() && (*entry).IsDiff && (*entry).DiffOffset > 0 {
+		return " (differs at byte " + strconv.FormatInt((*entry).DiffOffset, 10) + ")"
+	}
+	return ""
+}// >>>
+
 func decorateText(entry *Entry, side string) string {// <<<
 
 	if (*entry).IsMissing[side] {
 		return StyleMissing.Render(strings.Repeat("░", len((*entry).Name)))
 	}
-
-	var Style lipgloss.Style = lipgloss.NewStyle()
-	var Info string = ""
-
-	if (*entry).IsOrphan[side] {
-		Style = StyleOrphan
-
-	} else {
-
-		if Arg_CaseSensitive && (*entry).IsCaseDiff { // can be overruled by the comparison styles below
-			Style = StyleCase
-		}
-
-		if Arg_Size && (*entry).SizeDiff[side] != SameSize {
-			State := (*entry).SizeDiff[side]
-			Style = sizeStyle(State)
-
-			if Arg_Info && State != SameSize {
-				Info = " (" + strconv.FormatInt(int64((*entry).Size[side]), 10) + " bytes)"
-			}
-
-		} else if Arg_Time && (*entry).TimeDiff[side] != SameTime {
-			State := (*entry).TimeDiff[side]
-			Style = timeStyle(State)
-
-			if Arg_Info && State != SameTime {
-				Info = " (" + (*entry).ModTime[side].Format(time.RFC3339) + ")"
-			}
-
-		} else if showContentDiff() {
-			if (*entry).IsDiff {
-				Style = StyleDiff
-				if Arg_Info && (*entry).DiffOffset > 0 {
-					Info = " (differs at byte " + strconv.FormatInt((*entry).DiffOffset, 10) + ")"
-				}
-			}
-		}
-	}
-
-	return Style.Render((*entry).RealName[side]) + Info
+	return entryStyle(entry, side).Render((*entry).RealName[side]) + infoText(entry, side)
 }// >>>
 
 func convertSliceToTree(content *[]Entry, side string) *tree.Tree { // <<<
