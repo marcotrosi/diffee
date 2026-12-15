@@ -36,8 +36,10 @@ By default `diffee` does a static side-by-side comparison with a colored tree vi
 ## Demo
 
 ![demo](assets/demo.png)
-![demo](assets/demo.mp4)
-![demo](assets/demo_interactive.mp4)
+
+https://github.com/user-attachments/assets/f7313ecb-c971-4922-adb1-b7ebeef8f8ed
+
+https://github.com/user-attachments/assets/0b106682-c0a7-4985-b1af-d9661b45875e
 
 
 ## Usage
