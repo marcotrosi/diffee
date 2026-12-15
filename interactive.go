@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"io/fs"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/term"
@@ -31,6 +33,12 @@ type ivRow struct {
 type ivDiffDoneMsg struct {
 	Index int   // entry that was opened
 	Err   error // error of the command, nil if it exited with 0
+}
+
+// ivConfirm is a question that waits for y
+type ivConfirm struct {
+	Question string
+	Action   func()
 }
 
 // ivSettings holds everything that can be toggled by key, see captureSettings/applySettings
@@ -59,6 +67,8 @@ type ivModel struct {
 	OffsetTried map[int]bool // files whose first difference was looked up for the status line
 	Message  string        // shown in the status line until the next key
 	ShowHelp bool          // the help screen is shown instead of the trees
+	ActiveRight bool       // the right half of the cursor line is active (screen side, not swapped), changed only with tab
+	Confirm  *ivConfirm    // a question in the status line, y runs the action, any other key cancels
 
 	Start          ivSettings // settings at the start, restored with the 0 key
 	ContentLevel   int        // file contents compared: 0 not yet, 1 differs or not, 2 also the position of the first difference
@@ -74,7 +84,8 @@ const (
 )
 
 var (
-	StyleCursor = lipgloss.NewStyle().Reverse(true)
+	StyleCursor         = lipgloss.NewStyle().Reverse(true)   // active half of the cursor line
+	StyleCursorInactive = lipgloss.NewStyle().Underline(true) // other half
 	StyleStatus = lipgloss.NewStyle().Reverse(true)
 )
 
@@ -90,6 +101,10 @@ var ivHelpText = []string{
 	"  n / N         next / previous difference",
 	"  enter         open the file pair in the diff tool, DIFFEE_DIFFCMD, default: vimdiff {left} {right}",
 	"  r             rescan both folders",
+	"  tab           switch the active side of the cursor line",
+	"",
+	"file actions (always ask first, y confirms, any other key cancels)",
+	"  D             delete the entry on the active side, folders with everything in them",
 	"",
 	"filters (toggle, same letters as the command line options)",
 	"  d / m         only different / only same",
@@ -434,6 +449,17 @@ func (m *ivModel) update(msg tea.Msg) tea.Cmd {// <<<
 		m.Message = ""
 		Key := msg.String()
 
+		if m.Confirm != nil { // y runs the action, every other key (also q) only cancels
+			Action := m.Confirm.Action
+			m.Confirm = nil
+			if Key == "y" {
+				Action()
+			} else {
+				m.Message = "cancelled"
+			}
+			m.clampCursor()
+			return nil
+		}
 		if Key == "q" || Key == "ctrl+c" {
 			return tea.Quit
 		}
@@ -483,6 +509,10 @@ func (m *ivModel) update(msg tea.Msg) tea.Cmd {// <<<
 		case "r":
 			m.rescan()
 			m.Message = "rescanned"
+		case "tab":
+			m.ActiveRight = !m.ActiveRight
+		case "D":
+			m.askDelete(Current)
 		case "l", "right": // open a folder, or go to the first child of an open folder
 			if m.hasChildren(Current) {
 				if !m.Expanded[Current] {
@@ -738,16 +768,20 @@ func (m *ivModel) folderMarker(idx int) string {// <<<
 	return "▶ "
 }// >>>
 
-func (m *ivModel) renderCell(row ivRow, side string, selected bool, W int) string {// <<<
+func (m *ivModel) renderCell(row ivRow, side string, selected bool, active bool, W int) string {// <<<
 	E := &(*m.Contents)[row.Index]
 	Marker := m.folderMarker(row.Index)
 
-	if selected { // plain text, so the reverse highlighting is not interrupted by color codes
+	if selected { // plain text, so the highlighting is not interrupted by color codes
 		Name := E.RealName[side]
 		if E.IsMissing[side] {
 			Name = strings.Repeat("░", len(E.Name))
 		}
-		return StyleCursor.Render(fitWidth(row.Prefix+Marker+Name+infoText(E, side), W))
+		Text := fitWidth(row.Prefix+Marker+Name+infoText(E, side), W)
+		if active {
+			return StyleCursor.Render(Text)
+		}
+		return StyleCursorInactive.Render(Text)
 	}
 	if E.IsDir && !E.IsOrphan["left"] && !E.IsOrphan["right"] && m.DiffsIn[row.Index] > 0 {
 		// differences inside (what n/N jumps to with the current filters): the "differs" color,
@@ -796,7 +830,7 @@ func (m *ivModel) View() tea.View {// <<<
 				continue
 			}
 			Selected := (r == m.Cursor)
-			Lines = append(Lines, m.renderCell(m.Rows[r], LeftSide, Selected, LW)+ivDivider+m.renderCell(m.Rows[r], RightSide, Selected, RW))
+			Lines = append(Lines, m.renderCell(m.Rows[r], LeftSide, Selected, !m.ActiveRight, LW)+ivDivider+m.renderCell(m.Rows[r], RightSide, Selected, m.ActiveRight, RW))
 		}
 	}
 
@@ -814,6 +848,8 @@ func (m *ivModel) View() tea.View {// <<<
 	Status := fmt.Sprintf(" %s   %s", Position, m.cursorDetails())
 	if m.ShowHelp {
 		Status = " any key closes the help"
+	} else if m.Confirm != nil {
+		Status = " " + m.Confirm.Question
 	} else if m.Message != "" {
 		Status = fmt.Sprintf(" %s   %s", Position, m.Message)
 	}
@@ -935,6 +971,90 @@ func (m *ivModel) rescan() {// <<<
 	m.findTargets()
 	m.Rows, m.Cursor = []ivRow{{Index: CursorEntry}}, 0 // buildRows keeps the cursor on this entry
 	m.buildRows()
+}// >>>
+
+func (m *ivModel) activeSide() (string, string) {// <<<
+// the side of the data ("left"/"right") under the active half of the cursor line, and the screen side name
+	ScreenSide := "left"
+	if m.ActiveRight {
+		ScreenSide = "right"
+	}
+	Side := ScreenSide
+	if Arg_Swap {
+		Side = map[string]string{"left": "right", "right": "left"}[ScreenSide]
+	}
+	return Side, ScreenSide
+}// >>>
+
+func plural(n int, word string) string {// <<<
+	if n == 1 {
+		return fmt.Sprintf("1 %s", word)
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}// >>>
+
+func countFolderContents(path string) (int, int, error) {// <<<
+// files and folders below path on disk, also those diffee does not show (dotfiles, -I/-E, -D)
+	var Files, Folders int
+	Err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == path {
+			return nil
+		}
+		if d.IsDir() {
+			Folders++
+		} else {
+			Files++
+		}
+		return nil
+	})
+	return Files, Folders, Err
+}// >>>
+
+func (m *ivModel) askDelete(idx int) {// <<<
+// D: asks before deleting the entry on the active side, permanently like rm / rm -rf
+	E := &(*m.Contents)[idx]
+	Side, ScreenSide := m.activeSide()
+	if E.IsMissing[Side] {
+		m.Message = "nothing to delete on the " + ScreenSide
+		return
+	}
+	// without the trailing slash: a symlink to a folder is removed as link, its target is not touched
+	Path := strings.TrimSuffix(E.Path[Side], "/")
+	Name := E.RealName[Side]
+	OtherMissing := E.IsMissing[map[string]string{"left": "right", "right": "left"}[Side]]
+
+	Question := fmt.Sprintf("delete '%s' on the %s? y yes   (any other key cancels)", Name, ScreenSide)
+	if E.IsDir {
+		Files, Folders, Err := countFolderContents(Path)
+		if Err != nil {
+			m.Message = fmt.Sprintf("can not read '%s': %v", Name, Err)
+			return
+		}
+		Question = fmt.Sprintf("delete folder '%s' on the %s and everything in it (%s, %s)? y yes   (any other key cancels)",
+			Name, ScreenSide, plural(Files, "file"), plural(Folders, "folder"))
+	}
+
+	m.Confirm = &ivConfirm{Question: Question, Action: func() {
+		var Err error
+		if E.IsDir {
+			Err = os.RemoveAll(Path)
+		} else {
+			Err = os.Remove(Path)
+		}
+		if E.IsDir || OtherMissing { // the entry is gone or the tree changed: rescan
+			m.rescan()
+		} else {
+			m.rereadEntry(idx) // the other side stays, it becomes an orphan
+		}
+		if Err != nil {
+			m.Message = fmt.Sprintf("delete failed: %v", Err)
+		} else {
+			m.Message = fmt.Sprintf("deleted '%s' on the %s", Name, ScreenSide)
+		}
+	}}
 }// >>>
 
 func rootDisplayNames(contents *[]Entry) (string, string) {// <<<

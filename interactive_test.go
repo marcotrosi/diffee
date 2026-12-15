@@ -683,7 +683,7 @@ func TestInteractiveFolderWithDiffsColored(t *testing.T) {
 		}
 	}
 	// orphan folders keep the orphan color
-	if !strings.Contains(m.renderCell(ivRow{Index: Potato}, "left", false, 50), StyleOrphan.Render("potato/")) {
+	if !strings.Contains(m.renderCell(ivRow{Index: Potato}, "left", false, false, 50), StyleOrphan.Render("potato/")) {
 		t.Fatalf("potato/ should keep the orphan color")
 	}
 	// with "only same" there is nothing different inside one/
@@ -691,5 +691,108 @@ func TestInteractiveFolderWithDiffsColored(t *testing.T) {
 	m.moveCursorTo(Potato)
 	if strings.Contains(m.View().Content, Diff) {
 		t.Fatalf("with m one/ should not be colored")
+	}
+}
+
+func ivKeyTab(m *ivModel) { m.Update(tea.KeyPressMsg{Code: tea.KeyTab}) }
+
+func TestInteractiveActiveSide(t *testing.T) {
+	m := ivSetup(t, 80, 30)
+	ivKeys(m, "C") // colors on, to see the styles
+	Line := strings.Split(m.View().Content, "\n")[1]
+	Halves := strings.Split(Line, ivDivider)
+	if !strings.Contains(Halves[0], "\x1b[7m") || strings.Contains(Halves[1], "\x1b[7m") {
+		t.Fatalf("left half should be reversed, right not: %q", Line)
+	}
+	ivKeyTab(m)
+	Halves = strings.Split(strings.Split(m.View().Content, "\n")[1], ivDivider)
+	if strings.Contains(Halves[0], "\x1b[7m") || !strings.Contains(Halves[1], "\x1b[7m") {
+		t.Fatalf("after tab the right half should be reversed: %q", Halves)
+	}
+	// the active side does not change by itself: moving, n/N, swapping
+	ivKeys(m, "j", "n", "N", "x", "G")
+	if !m.ActiveRight {
+		t.Fatalf("the active side changed by itself")
+	}
+	if Side, Screen := m.activeSide(); Side != "left" || Screen != "right" {
+		t.Fatalf("swapped: the right screen side shows the left data, got %s %s", Side, Screen)
+	}
+}
+
+func TestInteractiveDeleteFile(t *testing.T) {
+	Dir := ivCopyTestdir(t)
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 120, 30)
+	m.moveCursorTo(ivIndexOf(m, "bar"))
+	ivKeys(m, "D")
+	if m.Confirm == nil || !strings.Contains(ivStatus(m), "delete 'bar' on the left? y yes") {
+		t.Fatalf("D should ask first: %q", ivStatus(m))
+	}
+	ivKeys(m, "q") // cancels, does not quit
+	if _, Err := os.Stat(Dir + "a/bar"); Err != nil || m.Message != "cancelled" {
+		t.Fatalf("q should only cancel")
+	}
+	ivKeys(m, "D", "y")
+	if _, Err := os.Stat(Dir + "a/bar"); Err == nil {
+		t.Fatalf("a/bar should be deleted")
+	}
+	if _, Err := os.Stat(Dir + "b/bar"); Err != nil {
+		t.Fatalf("b/bar must not be touched")
+	}
+	E := &(*m.Contents)[ivIndexOf(m, "bar")]
+	if !E.IsOrphan["right"] || ivCurrentName(m) != "bar" || !strings.Contains(m.Message, "deleted 'bar' on the left") {
+		t.Fatalf("bar should be a right orphan now, cursor on it, with a message: %q", m.Message)
+	}
+	// the left side is missing now: nothing to delete, no question
+	ivKeys(m, "D")
+	if m.Confirm != nil || m.Message != "nothing to delete on the left" {
+		t.Fatalf("expected the nothing to delete message, got %q", m.Message)
+	}
+	// tab, then the orphan itself: the entry disappears
+	ivKeyTab(m)
+	ivKeys(m, "D", "y")
+	if _, Err := os.Stat(Dir + "b/bar"); Err == nil || ivHasRow(m, "bar") {
+		t.Fatalf("b/bar should be deleted and gone from the tree")
+	}
+}
+
+func TestInteractiveDeleteFolder(t *testing.T) {
+	Dir := ivCopyTestdir(t)
+	os.WriteFile(Dir+"a/one/.hidden", nil, 0o644) // not shown without -a, but counted and deleted
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 200, 30)
+	m.jumpTo(ivIndexOf(m, "one/somefile"))
+	m.moveCursorTo(ivIndexOf(m, "one/"))
+	Files, Folders, _ := countFolderContents(Dir + "a/one")
+	ivKeys(m, "D")
+	Want := fmt.Sprintf("delete folder 'one/' on the left and everything in it (%s, %s)?", plural(Files, "file"), plural(Folders, "folder"))
+	if !strings.Contains(ivStatus(m), Want) {
+		t.Fatalf("want %q in %q", Want, ivStatus(m))
+	}
+	ivKeys(m, "n") // cancel
+	ivKeys(m, "D", "y")
+	if _, Err := os.Stat(Dir + "a/one"); Err == nil {
+		t.Fatalf("a/one should be deleted")
+	}
+	if E := &(*m.Contents)[ivIndexOf(m, "one/")]; !E.IsOrphan["right"] || ivCurrentName(m) != "one/" {
+		t.Fatalf("one/ should be a right orphan after the rescan, cursor on it")
+	}
+}
+
+func TestInteractiveDeleteSymlinkFolderKeepsTarget(t *testing.T) {
+	// symlinks to folders are not supported yet (see TODO.md), they show up as missing on both sides,
+	// D must not touch them, and never the target of the link
+	Dir := ivCopyTestdir(t)
+	Target := t.TempDir()
+	os.WriteFile(Target+"/keep.txt", []byte("x"), 0o644)
+	if Err := os.Symlink(Target, Dir+"a/link"); Err != nil {
+		t.Skip(Err)
+	}
+	m := ivSetupDirs(t, Dir+"a/", Dir+"b/", 200, 30)
+	m.moveCursorTo(ivIndexOf(m, "link"))
+	ivKeys(m, "D")
+	if m.Confirm != nil || m.Message != "nothing to delete on the left" {
+		t.Fatalf("expected nothing to delete, got %q", m.Message)
+	}
+	if _, Err := os.Stat(Target + "/keep.txt"); Err != nil {
+		t.Fatalf("the target of the link must not be touched")
 	}
 }

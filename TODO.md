@@ -1,6 +1,9 @@
 # ToDo
 
 ## Improvements
+- bug: symlinks to folders are scanned as files, then seen as folders when compared, so they show as missing on both
+  sides (`░░░░` left and right) and `-p` prints them as a pair; decide: follow them (like `cp -L`), or show them as
+  links without following (like `rsync -l`); symlinks to files work
 - how to handle big depths that don't fit on screen?
 - performance for big projects, measure first, then improve
     - measure on a big project, to see if the scan, the content comparison or the output is the slow part:
@@ -47,11 +50,14 @@
       (key mappings are a first draft, to be adjusted after using them)
     - done: `enter` on a file opens the diff tool, `r` rescans both folders
     - later: a config file for the diff tool, `enter` on folders ("compare to"/"set as root")
-    - file actions with upper case keys against accidental presses, with confirmation, then rescan the affected part:
-      `C` copy, `D` delete, `P` paste, `<`/`>` copy to left/right
-      (key conflicts: `C` colors on/off and `<`/`>` left/right orphans need new keys then)
+    - more file actions with upper case keys against accidental presses, with confirmation: `C` copy, `P` paste
+      (copy not decided yet: from the active side, or `<`/`>`; key conflict: `C` colors on/off needs a new key)
+    - later: mark several entries and delete them at once, a read-only flag, delete to trash
+    - rescan only the affected folder after delete (now the whole tree)
     - compare to, set as root, exclude
     - done: `--info` in the cursor line, details of the entry under the cursor in the status line
+    - done: `tab` switches the active side of the cursor line (never changes by itself), `D` deletes the entry on the
+      active side after asking (`y` confirms, any other key cancels), folders with everything in them, counted on disk
     - done: folders with differences inside are purple (the "differs" color), open or closed, under the current filters
     - improve the status line, the details line is visually confusing at the moment
     - content comparison runs before the screen opens, big projects need it in the background with progress
