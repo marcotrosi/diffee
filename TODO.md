@@ -55,6 +55,11 @@
       missing folders are created, existing destinations keep their name, permissions and times are kept, links as links
     - later: mirror a folder (also delete files that only exist at the destination), `P` paste
     - done: `a`/`A` toggle dotfiles / dotfiles with `.git` (rescans)
+    - done: `I`/`E` include/exclude the entry under the cursor (pattern for exactly that path, case-insensitive except
+      with `-K`), `U` back to the `-I`/`-E` of the command line, again: remove all; `0` does not touch them
+    - later: regex command line in the status line, `:e <regex>` / `:i <regex>` with a live count of matching entries,
+      Enter applies, Esc cancels; also for removing single patterns and listing them
+      (also the only way to add a second include in the session: after `I` everything else is gone from the screen)
     - `C` is still colors on/off (the C copy idea is replaced by `<`/`>`)
     - done: `space` marks/unmarks the entry on the active side and moves down, `backspace` removes all marks,
       `D` deletes all marks (also those hidden by filters, the question warns first), marks survive swap/filters/rescan

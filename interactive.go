@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"golang.org/x/term"
@@ -78,6 +79,8 @@ type ivModel struct {
 	Confirm  *ivConfirm    // a question in the status line, y runs the action, any other key cancels
 	Marks    map[ivMark]bool // marked entries, by data side and path, so they survive swapping, filters and rescans
 
+	StartInclude, StartExclude RegExes // -I/-E of the command line, U goes back to them
+
 	Start          ivSettings // settings at the start, restored with the 0 key
 	ContentLevel   int        // file contents compared: 0 not yet, 1 differs or not, 2 also the position of the first difference
 	EmptyFoldersOK bool       // Entry.IsEmpty is known for folders (only read with --ignore-empty-folders)
@@ -129,6 +132,9 @@ var ivHelpText = []string{
 	"  y / Y         only younger left / right",
 	"  b / B         only bigger left / right",
 	"  e             hide folders that appear empty after filtering",
+	"  I / E         include / exclude the entry, on both sides   (-I / -E, rescans)",
+	"                I on an included entry removes the include",
+	"  U             back to the -I/-E of the command line, again: remove all",
 	"  a / A         show dotfiles / also .git                (rescans)",
 	"  z / Z         ignore empty files / folders",
 	"  0             back to the settings at the start",
@@ -176,6 +182,8 @@ func newIvModel(contents *[]Entry) *ivModel {// <<<
 		Contents:       contents,
 		Expanded:       make(map[int]bool), // all folders closed at the start
 		Start:          captureSettings(),
+		StartInclude:   append(RegExes(nil), Arg_Include...),
+		StartExclude:   append(RegExes(nil), Arg_Exclude...),
 		EmptyFoldersOK: Arg_IgnoreEmptyFolders,
 	}
 
@@ -526,6 +534,12 @@ func (m *ivModel) update(msg tea.Msg) tea.Cmd {// <<<
 			m.Message = "rescanned"
 		case "tab":
 			m.ActiveRight = !m.ActiveRight
+		case "I":
+			m.includeExclude(Current, true)
+		case "E":
+			m.includeExclude(Current, false)
+		case "U":
+			m.undoIncludeExclude()
 		case "D":
 			if len(m.Marks) > 0 {
 				m.askDeleteMarked()
@@ -730,10 +744,10 @@ func (m *ivModel) currentFlags() string {// <<<
 	add(Arg_AllWithGit, "-A")
 	add(Arg_Depth != 0, fmt.Sprintf("-D %d", Arg_Depth))
 	for _, r := range Arg_Include {
-		F = append(F, fmt.Sprintf("-I '%s'", r.String()))
+		F = append(F, "-I "+shellQuote(r.String()))
 	}
 	for _, r := range Arg_Exclude {
-		F = append(F, fmt.Sprintf("-E '%s'", r.String()))
+		F = append(F, "-E "+shellQuote(r.String()))
 	}
 	add(Arg_CaseSensitive, "-k")
 	add(Arg_StrictCase, "-K")
@@ -1264,6 +1278,77 @@ func (m *ivModel) askDeleteMarked() {// <<<
 			m.Message = "deleted " + entries(len(Targets), "")
 		}
 	}}
+}// >>>
+
+func entryPattern(E *Entry) string {// <<<
+// the -I/-E pattern for exactly this entry: a folder with everything inside, a file only itself.
+// Upper/lower case does not matter, except with -K, where names differing in case are separate entries.
+	Pattern := "^" + regexp.QuoteMeta(E.NormPath)
+	if !E.IsDir {
+		Pattern += "$"
+	}
+	if !Arg_StrictCase {
+		Pattern = "(?i)" + Pattern
+	}
+	return Pattern
+}// >>>
+
+func patternStrings(r RegExes) []string {// <<<
+	var S []string
+	for _, x := range r {
+		S = append(S, x.String())
+	}
+	return S
+}// >>>
+
+func (m *ivModel) includeExclude(idx int, include bool) {// <<<
+// I/E: adds a pattern for the entry under the cursor and scans again, I on an included entry removes it
+	E := &(*m.Contents)[idx]
+	Pattern := entryPattern(E)
+	Side := "left"
+	if E.IsMissing["left"] {
+		Side = "right"
+	}
+	Name := strings.TrimPrefix(E.Path[Side], (*m.Contents)[0].Path[Side]) // relative path as on disk
+
+	if include {
+		for i, r := range Arg_Include {
+			if r.String() == Pattern {
+				Arg_Include = append(Arg_Include[:i:i], Arg_Include[i+1:]...)
+				m.rescan()
+				m.Message = fmt.Sprintf("'%s' not included anymore", Name)
+				return
+			}
+		}
+		Arg_Include = append(Arg_Include, regexp.MustCompile(Pattern))
+		m.Message = fmt.Sprintf("included '%s'", Name)
+	} else {
+		Arg_Exclude = append(Arg_Exclude, regexp.MustCompile(Pattern))
+		m.Message = fmt.Sprintf("excluded '%s'", Name)
+	}
+	Message := m.Message
+	m.rescan()
+	m.Message = Message
+}// >>>
+
+func (m *ivModel) undoIncludeExclude() {// <<<
+// U: first back to the -I/-E of the command line, when they are active already: remove all
+	Current := strings.Join(patternStrings(Arg_Include), "\n") + "\n\n" + strings.Join(patternStrings(Arg_Exclude), "\n")
+	Start   := strings.Join(patternStrings(m.StartInclude), "\n") + "\n\n" + strings.Join(patternStrings(m.StartExclude), "\n")
+	switch {
+	case len(Arg_Include) == 0 && len(Arg_Exclude) == 0:
+		m.Message = "no includes or excludes"
+		return
+	case Current != Start && (len(m.StartInclude) > 0 || len(m.StartExclude) > 0):
+		Arg_Include = append(RegExes(nil), m.StartInclude...)
+		Arg_Exclude = append(RegExes(nil), m.StartExclude...)
+		m.rescan()
+		m.Message = "back to the includes/excludes of the command line"
+	default:
+		Arg_Include, Arg_Exclude = nil, nil
+		m.rescan()
+		m.Message = "all includes and excludes removed"
+	}
 }// >>>
 
 func dataSide(screenside string) string {// <<<

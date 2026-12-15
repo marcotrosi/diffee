@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -601,6 +602,104 @@ func TestInteractiveToggleDotfiles(t *testing.T) {
 	ivKeys(m, "0")
 	if Arg_AllWithGit || ivHasRow(m, ".hidden") {
 		t.Fatalf("0 should go back to no dotfiles (rescan)")
+	}
+}
+
+func TestInteractiveExclude(t *testing.T) {
+	m, _, _ := ivOpen(t, "filters", 120, 30)
+	m.moveCursorTo(ivIndexOf(m, "build/"))
+	ivKeys(m, "E")
+	if ivIndexOf(m, "build/") >= 0 || ivIndexOf(m, "build/output.bin") >= 0 || m.Message != "excluded 'build/'" {
+		t.Fatalf("E should exclude build/ with everything inside: %v %q", ivRowNames(m), m.Message)
+	}
+	if ivCurrentName(m) != "debug.log" {
+		t.Fatalf("the cursor should go to the nearest entry, got %q", ivCurrentName(m))
+	}
+	m.moveCursorTo(ivIndexOf(m, "main.c"))
+	ivKeys(m, "E")
+	if ivIndexOf(m, "main.c") >= 0 || ivIndexOf(m, "main_test.c") < 0 {
+		t.Fatalf("E on a file should exclude exactly that file: %v", ivRowNames(m))
+	}
+	if Flags := ivFlagsLine(m); !strings.Contains(Flags, `-E '(?i)^build/' -E '(?i)^main\.c$'`) {
+		t.Fatalf("the flags line should show the patterns: %q", Flags)
+	}
+}
+
+func TestInteractiveInclude(t *testing.T) {
+	m, _, _ := ivOpen(t, "filters", 120, 30)
+	m.jumpTo(ivIndexOf(m, "src/util.h"))
+	ivKeys(m, "space") // marked, then gone because only util.c is included
+	m.moveCursorTo(ivIndexOf(m, "src/util.c"))
+	ivKeys(m, "I")
+	ivExpect(t, ivRowNames(m), "src/", "src/util.c") // the parent folder stays, and stays open
+	if ivCurrentName(m) != "src/util.c" || m.Message != "included 'src/util.c'" {
+		t.Fatalf("the cursor should stay on the included entry: %q %q", ivCurrentName(m), m.Message)
+	}
+	if len(m.Marks) != 0 {
+		t.Fatalf("the mark of util.h should be gone with it")
+	}
+	ivKeys(m, "I") // again: not included anymore, everything is back
+	if ivIndexOf(m, "notes.txt") < 0 || m.Message != "'src/util.c' not included anymore" {
+		t.Fatalf("got %v %q", ivRowNames(m), m.Message)
+	}
+}
+
+func TestInteractiveIncludeAddsUp(t *testing.T) {
+	// after the first include everything else is gone from the screen, a second one can come from the command line
+	Arg_Include.Set(`(?i)^notes\.txt$`)
+	m, _, _ := ivOpen(t, "filters", 120, 30)
+	ivExpect(t, ivRowNames(m), "notes.txt")
+	Arg_Include = append(Arg_Include, regexp.MustCompile(`(?i)^src/`)) // as if included by key before
+	ivKeys(m, "r")
+	m.jumpTo(ivIndexOf(m, "src/util.c"))
+	m.moveCursorTo(ivIndexOf(m, "src/"))
+	ivKeys(m, "I") // src/ was included: not anymore
+	ivExpect(t, ivRowNames(m), "notes.txt")
+}
+
+func TestInteractiveUndoIncludeExclude(t *testing.T) {
+	Arg_Exclude.Set(`\.log$`) // from the command line
+	m, _, _ := ivOpen(t, "filters", 120, 30)
+	m.moveCursorTo(ivIndexOf(m, "build/"))
+	ivKeys(m, "E", "d", "0") // 0 does not touch includes/excludes
+	if ivIndexOf(m, "build/") >= 0 {
+		t.Fatalf("0 should not undo the exclude")
+	}
+	ivKeys(m, "U")
+	if ivIndexOf(m, "build/") < 0 || ivIndexOf(m, "debug.log") >= 0 || m.Message != "back to the includes/excludes of the command line" {
+		t.Fatalf("U should go back to the command line excludes: %v %q", ivRowNames(m), m.Message)
+	}
+	ivKeys(m, "U")
+	if ivIndexOf(m, "debug.log") < 0 || m.Message != "all includes and excludes removed" {
+		t.Fatalf("U again should remove the command line excludes too: %q", m.Message)
+	}
+	ivKeys(m, "U")
+	if m.Message != "no includes or excludes" {
+		t.Fatalf("got %q", m.Message)
+	}
+	Arg_Exclude = nil // without command line patterns: U removes all at once
+	m, _, _ = ivOpen(t, "filters", 120, 30)
+	ivKeys(m, "E", "U")
+	if len(Arg_Exclude) != 0 || m.Message != "all includes and excludes removed" {
+		t.Fatalf("got %q", m.Message)
+	}
+}
+
+func TestInteractiveExcludeBothCasings(t *testing.T) {
+	m, _, _ := ivOpen(t, "case", 120, 30) // docs/ left, Docs/ right, paired
+	m.moveCursorTo(ivIndexOf(m, "docs/"))
+	ivKeys(m, "E")
+	if ivIndexOf(m, "docs/") >= 0 || ivIndexOf(m, "Docs/") >= 0 {
+		t.Fatalf("E should exclude docs/ and Docs/: %v", ivRowNames(m))
+	}
+
+	Arg_Exclude = nil
+	Arg_StrictCase = true // separate entries: only the one under the cursor
+	m, _, _ = ivOpen(t, "case", 120, 30)
+	m.moveCursorTo(ivIndexOf(m, "docs/"))
+	ivKeys(m, "E")
+	if ivIndexOf(m, "docs/") >= 0 || ivIndexOf(m, "Docs/") < 0 {
+		t.Fatalf("with -K only docs/ should be excluded: %v", ivRowNames(m))
 	}
 }
 
